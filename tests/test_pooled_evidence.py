@@ -74,6 +74,7 @@ class CutoffTests(unittest.TestCase):
 
     def test_parse_cutoff(self):
         self.assertEqual(pe.parse_cutoff("auto"), "auto")
+        self.assertEqual(pe.parse_cutoff("Decoy"), "decoy")
         self.assertEqual(pe.parse_cutoff("OFF"), "off")
         self.assertEqual(pe.parse_cutoff("17.5"), 17.5)
         for bad in ("-1", "nan", "high"):
@@ -101,10 +102,17 @@ class CliTests(unittest.TestCase):
             self._args(libs + ["--pool_libraries", "--evidence_mode", "individual"])
         with self.assertRaises(SystemExit):
             self._args(libs + ["--pooled_strict_howell_cutoff", "x"])
+        args = self._args(libs)
+        self.assertEqual((args.pooled_reference_percentile, args.pooled_reference_min_libraries), (5.0, 3))
+        for bad in (["--pooled_reference_percentile", "0"], ["--pooled_reference_percentile", "100"],
+                    ["--pooled_reference_min_libraries", "1"]):
+            with self.assertRaises(SystemExit):
+                self._args(libs + bad)
 
     def test_pass_arguments_drop_the_combined_options(self):
         argv = ["-libs", "a", "b", "--outdir=x", "--evidence_mode", "combined", "-phase", "24",
-                "--pooled_strict_howell_cutoff", "auto", "--pooled_fdr", "0.1", "--pool_libraries", "-cores", "4"]
+                "--pooled_strict_howell_cutoff", "auto", "--pooled_fdr", "0.1", "--pool_libraries", "-cores", "4",
+                "--pooled_reference_percentile", "10", "--pooled_reference_min_libraries=4"]
         self.assertEqual(cli._strip_combined_options(argv), ["-libs", "a", "b", "-phase", "24", "-cores", "4"])
 
 
@@ -171,7 +179,7 @@ class CombineEvidenceTests(unittest.TestCase):
             pd.DataFrame(rows).to_csv(os.path.join(root, "concat_21_PHAS_to_detect.tab.gz"), sep="\t", index=False)
             _set_strict(pool, phase, observed)
 
-            result = pe.combine_evidence(ind, pool, out, run_dir=root, cutoff="auto", fdr=0.05, replicates=20,
+            result = pe.combine_evidence(ind, pool, out, run_dir=root, cutoff="decoy", fdr=0.05, replicates=20,
                                          min_auto_loci=1, floor=0.0)
             self.assertEqual(result.summary["recomputed_score_mismatches"], 0)
             self.assertEqual(result.summary["decoy_scores"], 40)
@@ -188,7 +196,8 @@ class CombineEvidenceTests(unittest.TestCase):
             _write_result_directory(ind, phase=phase, loci=[_locus("1:1000..1500", "1", 1000, 1500, ("libA", "a1"))])
             _write_result_directory(pool, phase=phase, loci=[_locus("1:5000..5400", "1", 5000, 5400, ("ALL_LIBS", "p"))])
             _set_strict(pool, phase, {"1:5000..5400": 21.0})
-            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, min_auto_loci=1)
+            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, min_auto_loci=1,
+                                         cutoff="decoy")
             self.assertEqual(result.cutoff, pe.DEFAULT_STRICT_FLOOR)
             self.assertIn("no pooled read table", result.cutoff_source)
             self.assertEqual(result.summary["pooled_only_kept"], 1)
@@ -204,9 +213,9 @@ class CombineEvidenceTests(unittest.TestCase):
                 _locus("1:7000..7400", "1", 7000, 7400, ("ALL_LIBS", "q")),
             ])
             _set_strict(pool, phase, {"1:5000..5400": 13.0, "1:7000..7400": 12.0})
-            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root)
+            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, cutoff="decoy")
             self.assertEqual(result.cutoff, 12.5)
-            self.assertIn("fewer than 20", result.cutoff_source)
+            self.assertIn("fewer than 20 pooled-only loci", result.cutoff_source)
             self.assertEqual((result.summary["pooled_only_kept"], result.summary["pooled_only_exploratory"]), (1, 1))
 
     def test_auto_estimate_is_raised_to_the_floor(self):
@@ -225,11 +234,104 @@ class CombineEvidenceTests(unittest.TestCase):
                            "len": l, "abun": a, "identifier": identifier} for s, p, l, a in cluster]
                          ).to_csv(os.path.join(root, "concat_21_PHAS_to_detect.tab.gz"), sep="\t", index=False)
             _set_strict(pool, phase, {identifier: score})
-            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root,
+            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, cutoff="decoy",
                                          min_auto_loci=1, floor=score + 1.0, fdr=0.5)
             self.assertEqual(result.cutoff, score + 1.0)
             self.assertIn("raised to the floor", result.cutoff_source)
             self.assertEqual(result.summary["pooled_only_exploratory"], 1)
+
+
+class ReferenceCutoffTests(unittest.TestCase):
+    def test_effective_min_libraries(self):
+        self.assertEqual(pe.effective_min_libraries(3, None), 3)
+        self.assertEqual(pe.effective_min_libraries(3, 10), 3)
+        self.assertEqual(pe.effective_min_libraries(3, 2), 2)
+        self.assertEqual(pe.effective_min_libraries(5, 4), 4)
+        self.assertEqual(pe.effective_min_libraries(1, 10), 2)
+
+    def test_reference_cutoff_is_a_linear_percentile(self):
+        self.assertAlmostEqual(pe.reference_cutoff([10.0, 20.0, 30.0, float("nan")], 50), 20.0)
+        self.assertAlmostEqual(pe.reference_cutoff([10.0, 20.0], 5), 10.5)
+        self.assertTrue(np.isnan(pe.reference_cutoff([float("nan")], 5)))
+
+    def _runs(self, root, n_reference=4):
+        """Per-library loci: reference anchors seen in 3 libraries, one anchor whose
+        3 libraries come from two per-library loci, one anchor seen in 1 library."""
+        phase = 21
+        ind = os.path.join(root, "21_results_individual")
+        pool = os.path.join(root, "21_results_pooled")
+        ind_loci, pool_loci, strict = [], [], {}
+        for k in range(n_reference):
+            start = 1000 + k * 10000
+            ind_loci.append(_locus(f"1:{start}..{start + 500}", "1", start, start + 500,
+                                   ("libA", f"a{k}"), ("libB", f"b{k}"), ("libC", f"c{k}")))
+            pid = f"1:{start + 50}..{start + 550}"
+            pool_loci.append(_locus(pid, "1", start + 50, start + 550, ("ALL_LIBS", f"p{k}")))
+            strict[pid] = 20.0 + 2.0 * k
+        # two per-library loci (libA+libB, libC) inside one pooled locus: 3 libraries together
+        ind_loci.append(_locus("2:1000..1400", "2", 1000, 1400, ("libA", "x1"), ("libB", "x2")))
+        ind_loci.append(_locus("2:1500..1900", "2", 1500, 1900, ("libC", "x3")))
+        pool_loci.append(_locus("2:1000..1900", "2", 1000, 1900, ("ALL_LIBS", "px")))
+        strict["2:1000..1900"] = 40.0
+        # anchor seen in one library only: not a reference locus
+        ind_loci.append(_locus("3:1000..1400", "3", 1000, 1400, ("libA", "y1")))
+        pool_loci.append(_locus("3:1000..1400", "3", 1000, 1400, ("ALL_LIBS", "py")))
+        strict["3:1000..1400"] = 5.0
+        # pooled-only loci
+        for pid, value in (("4:1000..1400", 30.0), ("4:5000..5400", 20.5), ("4:9000..9400", 19.0)):
+            pool_loci.append(_locus(pid, "4", int(pid.split(":")[1].split("..")[0]), int(pid.split("..")[1]),
+                                    ("ALL_LIBS", "q" + pid[-4:])))
+            strict[pid] = value
+        _write_result_directory(ind, phase=phase, loci=ind_loci)
+        _write_result_directory(pool, phase=phase, loci=pool_loci)
+        _set_strict(pool, phase, strict)
+        return ind, pool
+
+    def test_auto_cutoff_from_reference_loci(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._runs(root)
+            out = os.path.join(root, "21_results")
+            result = pe.combine_evidence(ind, pool, out, run_dir=root, min_auto_loci=1, floor=0.0, n_libraries=3)
+            # reference scores 20, 22, 24, 26 and 40; the 3-library anchor made of two
+            # per-library loci counts, the 1-library anchor (5.0) does not
+            expected = float(np.percentile([20.0, 22.0, 24.0, 26.0, 40.0], 5))
+            self.assertAlmostEqual(result.cutoff, expected)
+            self.assertIn("5th percentile of 5 reference loci called in at least 3 libraries", result.cutoff_source)
+            self.assertEqual(result.summary["reference_loci"], 5)
+            self.assertEqual(result.summary["reference_min_libraries"], 3)
+            self.assertEqual(result.summary["reference_at_or_above_cutoff"], "4 of 5")
+            self.assertEqual(result.summary["anchors_at_or_above_cutoff"], "4 of 6")
+            self.assertEqual(result.summary["decoy_scores"], "")
+            table = pd.read_csv(os.path.join(out, "21_pooled_evidence.tsv"), sep="\t")
+            rows = table.set_index("identifier")
+            self.assertEqual(rows.loc["2:1000..1900", "libraries"], 3)
+            self.assertEqual(rows.loc["2:1000..1900", "reference"], "yes")
+            self.assertEqual(rows.loc["3:1000..1400", "reference"], "no")
+            self.assertEqual(rows.loc["4:1000..1400", "libraries"], 0)
+            self.assertEqual(rows.loc["4:1000..1400", "tier"], "kept")
+            self.assertEqual(rows.loc["4:5000..5400", "tier"], "kept")
+            self.assertEqual(rows.loc["4:9000..9400", "tier"], "exploratory")
+
+    def test_two_library_runs_need_two_libraries(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._runs(root)
+            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root,
+                                         min_auto_loci=1, floor=0.0, n_libraries=2)
+            self.assertEqual(result.summary["reference_min_libraries"], 2)
+            self.assertEqual(result.summary["reference_loci"], 5)
+
+    def test_auto_falls_back_to_the_floor(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._runs(root)
+            few = pe.combine_evidence(ind, pool, os.path.join(root, "a"), run_dir=root, n_libraries=3)
+            self.assertEqual(few.cutoff, pe.DEFAULT_STRICT_FLOOR)
+            self.assertIn("fewer than 20 reference loci", few.cutoff_source)
+            raised = pe.combine_evidence(ind, pool, os.path.join(root, "b"), run_dir=root, n_libraries=3,
+                                         min_auto_loci=1, floor=25.0)
+            self.assertEqual(raised.cutoff, 25.0)
+            self.assertIn("raised to the floor 25", raised.cutoff_source)
+            with self.assertRaises(pe.EvidenceError):
+                pe.combine_evidence(ind, pool, os.path.join(root, "c"), run_dir=root, percentile=0)
 
 
 if __name__ == "__main__":

@@ -140,8 +140,10 @@ flag is needed.
 | `-max_complexity` | Complexity filter. |
 | `-phasisScoreCutoff` | Phasis-score cutoff; phase-dependent limits also apply. |
 | `-min_Howell_score` | Minimum relaxed Howell score (`Peak_Howell_score`) of every locus; default 12.5. |
-| `--pooled_strict_howell_cutoff` | Combined evidence mode: minimum strict Howell score (`Peak_Howell_score_strict`) of pooled-only loci; `auto` (default), `off` or a number. `auto` never goes below `-min_Howell_score` and equals it with fewer than 20 pooled-only loci. |
-| `--pooled_fdr` | Combined evidence mode with `auto`: target false-discovery rate among kept pooled-only loci; default 0.05. |
+| `--pooled_strict_howell_cutoff` | Combined evidence mode: minimum strict Howell score (`Peak_Howell_score_strict`) of pooled-only loci; `auto` (default), `decoy`, `off` or a number. `auto` uses a percentile of the pooled strict scores of reference loci, never goes below `-min_Howell_score` and equals it with fewer than 20 reference loci. |
+| `--pooled_reference_percentile` | Combined evidence mode with `auto`: percentile of the reference loci's scores used as the cut-off; default 5. |
+| `--pooled_reference_min_libraries` | Combined evidence mode with `auto`: libraries whose per-library calls must overlap a pooled locus for it to be a reference locus; default 3, lowered to the number of libraries in the run when there are fewer, never below 2. |
+| `--pooled_fdr` | Combined evidence mode with `decoy`: target false-discovery rate among kept pooled-only loci; default 0.05. |
 
 Consult `phasis -h` for the available options and defaults.
 

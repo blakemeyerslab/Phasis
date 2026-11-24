@@ -343,22 +343,31 @@ loci differently depending on whether a per-library analysis supports them:
 
 `--pooled_strict_howell_cutoff` sets that cut-off:
 
-- `auto` (default) sets it from the run's own data. Each pooled-only locus is
-  scored again 20 times after its reads are moved by random offsets that remove
-  any phasing but keep the reads, abundances and footprint of the cluster. These
-  decoy scores show how high noise of the same density scores by chance. The
-  cut-off is the lowest strict score at which the estimated false-discovery rate
-  among kept pooled-only loci is at most `--pooled_fdr` (default 0.05). The
-  cut-off never goes below `-min_Howell_score` (default 12.5). With fewer than
-  20 pooled-only loci there are too few scores for a stable estimate, and the
-  cut-off is `-min_Howell_score` itself.
+- `auto` (default) sets it from **reference loci**: pooled loci that overlap
+  per-library calls from at least 3 different libraries
+  (`--pooled_reference_min_libraries`; 2 when the run has only 2 libraries).
+  Loci called in one or two libraries are often weak or false, so they are not
+  used. Each reference locus counts once, with its strict score from the pooled
+  analysis, the same score the pooled-only loci are judged by. (Pooling raises
+  the score of a locus, so per-library scores would set the bar too low.) The
+  cut-off is the 5th percentile of these scores (`--pooled_reference_percentile`):
+  a pooled-only locus is kept when it scores at least as high as 95% of the
+  reference loci. The cut-off never goes below `-min_Howell_score` (default
+  12.5), and with fewer than 20 reference loci it is `-min_Howell_score` itself.
+- `decoy` sets it with a target-decoy estimate instead: each pooled-only locus
+  is scored again 20 times after its reads are moved by random offsets that
+  remove phasing, and the cut-off is the lowest strict score at which the
+  estimated false-discovery rate among kept pooled-only loci is at most
+  `--pooled_fdr` (default 0.05). In long, dense 24-nt clusters the decoys score
+  as high as real loci, which makes this cut-off too strict there.
 - A number, for example `17.5`, uses that value.
 - `off` keeps every pooled-only locus.
 
 `{phase}_evidence_summary.txt` records the cut-off and how it was set, the
-number of loci of each kind, and how many of the pooled loci also found per
-library reach the cut-off, as a check. `{phase}_pooled_evidence.tsv` lists every
-pooled locus with its strict score, q-value and tier.
+number of loci of each kind and of reference loci, and how many reference loci
+and anchors reach the cut-off. `{phase}_pooled_evidence.tsv` lists every pooled
+locus with the number of libraries whose calls overlap it, whether it is a
+reference locus, its strict score and its tier.
 
 The combined mode runs the per-library analysis and then the pooled analysis in
 the same run directory, sharing the reference index and processed libraries, so
@@ -381,7 +390,7 @@ mode alone is guaranteed to recover every locus found by the other.
 | `-phase` | Phasing length, commonly 21 or 24. |
 | `-cores` | CPU count; `0` uses all available cores within detected allocation limits. |
 | `--evidence_mode` | `combined` (default), `individual` or `pooled`; see above. |
-| `--pooled_strict_howell_cutoff` | Combined mode: `auto` (default), `off` or a number. |
+| `--pooled_strict_howell_cutoff` | Combined mode: `auto` (default), `decoy`, `off` or a number. |
 | `--pool_libraries` | Same as `--evidence_mode pooled`. |
 | `--outdir` | Final output directory; supports `{phase}` in its name. |
 

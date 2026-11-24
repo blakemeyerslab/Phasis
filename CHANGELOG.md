@@ -15,18 +15,28 @@ loci are reported by default.
   `{phase}_exploratory/`. With one library, or `-steps` other than `both`,
   Phasis runs `individual`, the former default. `--pool_libraries` is the same
   as `--evidence_mode pooled`.
-- `--pooled_strict_howell_cutoff {auto,off,NUMBER}`. `auto` (default) sets the
-  cut-off with a target-decoy estimate of the false-discovery rate: each
-  pooled-only locus is rescored after its reads are moved by random offsets
+- `--pooled_strict_howell_cutoff {auto,decoy,off,NUMBER}`. `auto` (default)
+  sets the cut-off from reference loci: pooled loci overlapping per-library
+  calls from at least 3 different libraries
+  (`--pooled_reference_min_libraries`, lowered to 2 for two-library runs), each
+  counted once with its pooled strict score. The cut-off is the 5th percentile
+  of those scores (`--pooled_reference_percentile`). It never goes below
+  `-min_Howell_score` (default 12.5), and with fewer than 20 reference loci it
+  is `-min_Howell_score` itself (`Phasis_POOLED_AUTO_MIN_LOCI` changes the 20).
+  On the tomato and rice annotation sets (100 libraries each) this gives 18.9
+  and 18.6 for 24 nt.
+- `decoy` uses a target-decoy estimate of the false-discovery rate instead:
+  each pooled-only locus is rescored after its reads are moved by random offsets
   that remove phasing, and the cut-off is the lowest strict score with an
-  estimated FDR at most `--pooled_fdr` (default 0.05). It never goes below
-  `-min_Howell_score` (default 12.5), and with fewer than 20 pooled-only loci
-  it is `-min_Howell_score` itself (`Phasis_POOLED_AUTO_MIN_LOCI` changes the
-  20). The decoys are
-  reproducible (fixed seed per locus); `Phasis_POOLED_DECOY_REPLICATES` sets
-  their number (default 20).
+  estimated FDR at most `--pooled_fdr` (default 0.05); with fewer than 20
+  pooled-only loci it is `-min_Howell_score`. The decoys are reproducible
+  (fixed seed per locus); `Phasis_POOLED_DECOY_REPLICATES` sets their number
+  (default 20). It was the first default, but in long, dense 24-nt clusters the
+  decoys score as high as real loci: on tomato 24 nt it set 36.9, which only 5
+  of 236 anchors reach, and on rice 24 nt no score reached an FDR of 5%.
 - `{phase}_evidence_summary.txt` and `{phase}_pooled_evidence.tsv` in the
-  combined results.
+  combined results; the latter lists, for every pooled locus, the number of
+  libraries whose calls overlap it and whether it is a reference locus.
 
 ### Changed
 

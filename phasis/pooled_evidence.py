@@ -5,19 +5,30 @@ can also fall into a phase-length register by chance.  The combined evidence
 mode therefore treats the two kinds of pooled locus differently:
 
 * **Anchors** are pooled loci that overlap a locus called per library.  They
-  are real loci seen in the pooled data and serve as a check.
+  are real loci seen in the pooled data.
 * **Pooled-only** loci overlap no per-library locus.  They are kept only when
   their strict Howell score (``Peak_Howell_score_strict``) reaches a cut-off;
   the others go to an exploratory tier and are not deleted.
 
-With ``cutoff="auto"`` the cut-off is set by a target-decoy estimate of the
-false-discovery rate.  Each pooled-only locus is scored again after its reads
-are moved by a random offset of 0 to ``phase - 1`` nt (one offset per distinct
-position and strand), which keeps the reads, abundances and footprint of the
-cluster but removes any phasing.  The decoy scores show how high noise of the
-same density scores by chance, and the cut-off is the lowest strict score at
-which the estimated FDR among kept pooled-only loci is at most ``fdr``.  The
-share of anchors above the cut-off is reported as a check.
+With ``cutoff="auto"`` the cut-off comes from **reference loci**: the anchors
+whose overlapping per-library calls come from at least ``min_libraries``
+different libraries (3 by default; 2 when the run has only 2 libraries).
+Loci called in one or two libraries are often weak or false, so they are left
+out of the reference.  Each reference locus counts once, with its strict score
+from the pooled analysis, the same score the pooled-only loci are judged by:
+pooling raises the score of a locus, so per-library scores would set the bar
+too low.  The cut-off is the ``percentile``-th percentile (5 by default) of
+those scores: a pooled-only locus is kept when it scores at least as high as
+95 % of the reference loci.  It never goes below the floor
+(``-min_Howell_score``), and it is the floor itself when there are fewer than
+20 reference loci.
+
+``cutoff="decoy"`` keeps the earlier target-decoy estimate: each pooled-only
+locus is scored again after its reads are moved by a random offset of 0 to
+``phase - 1`` nt (one offset per distinct position and strand), and the cut-off
+is the lowest strict score at which the estimated false-discovery rate among
+kept pooled-only loci is at most ``fdr``.  In long, dense 24-nt clusters the
+decoys score as high as real loci, so this is no longer the default.
 
 Per-library calls are never filtered.
 """
@@ -42,11 +53,14 @@ from . import result_comparison as rc
 DEFAULT_FDR = 0.05
 DEFAULT_DECOY_REPLICATES = 20
 DEFAULT_DECOY_SEED = 20261118
-# The auto cut-off never goes below this floor; it is also the cut-off when there
-# are too few pooled-only loci for a stable estimate, or no read table for decoys.
+# The auto and decoy cut-offs never go below this floor; it is also the cut-off
+# when there are too few loci for a stable estimate (reference loci for auto,
+# pooled-only loci for decoy), or no read table for decoys.
 # The command line passes -min_Howell_score (default 12.5) here.
 DEFAULT_STRICT_FLOOR = 12.5
 DEFAULT_AUTO_MIN_LOCI = 20
+DEFAULT_REFERENCE_PERCENTILE = 5.0
+DEFAULT_REFERENCE_MIN_LIBRARIES = 3
 POOLED_LIBRARY = "ALL_LIBS"
 
 _READ_COLUMNS = ["identifier", "clusterID", "strand", "pos", "len", "abun"]
@@ -61,14 +75,14 @@ class EvidenceError(ValueError):
 # --------------------------------------------------------------------------
 
 def parse_cutoff(value) -> float | str:
-    """Return 'auto', 'off' or a non-negative float."""
+    """Return 'auto', 'decoy', 'off' or a non-negative float."""
     text = str(value if value is not None else "auto").strip().lower()
-    if text in {"auto", "off"}:
+    if text in {"auto", "decoy", "off"}:
         return text
     try:
         number = float(text)
     except ValueError as exc:
-        raise EvidenceError(f"cut-off must be auto, off or a number, not {value!r}") from exc
+        raise EvidenceError(f"cut-off must be auto, decoy, off or a number, not {value!r}") from exc
     if not math.isfinite(number) or number < 0:
         raise EvidenceError(f"cut-off must be a non-negative number, not {value!r}")
     return number
@@ -80,6 +94,37 @@ def auto_min_loci() -> int:
     except ValueError:
         value = DEFAULT_AUTO_MIN_LOCI
     return max(1, value)
+
+
+def effective_min_libraries(requested: int, n_libraries: int | None) -> int:
+    """Libraries a reference locus needs: ``requested``, lowered to the number of
+    libraries in the run when there are fewer, but never below 2."""
+    requested = max(2, int(requested))
+    if n_libraries is None or int(n_libraries) <= 0:
+        return requested
+    return max(2, min(requested, int(n_libraries)))
+
+
+def reference_cutoff(scores: Sequence[float], percentile: float) -> float:
+    """``percentile``-th percentile (linear interpolation) of the finite scores; nan when none."""
+    values = np.asarray([s for s in scores if np.isfinite(s)], dtype=float)
+    if values.size == 0:
+        return float("nan")
+    return float(np.percentile(values, float(percentile)))
+
+
+def anchor_libraries(overlaps, individual_call_rows: Iterable[Mapping[str, str]]) -> dict[str, set[str]]:
+    """Different libraries among the per-library calls overlapping each anchor."""
+    by_locus: dict[str, set[str]] = {}
+    for row in individual_call_rows:
+        identifier = str(row.get("identifier", "")).strip()
+        library = str(row.get("alib", "")).strip()
+        if identifier and library:
+            by_locus.setdefault(identifier, set()).add(library)
+    out: dict[str, set[str]] = {}
+    for o in overlaps:
+        out.setdefault(o.run_b.identifier, set()).update(by_locus.get(o.run_a.identifier, set()))
+    return out
 
 
 def decoy_replicates() -> int:
@@ -341,12 +386,17 @@ def combine_evidence(
     phas_to_detect: str | Path | None = None,
     floor: float = DEFAULT_STRICT_FLOOR,
     min_auto_loci: int | None = None,
+    percentile: float = DEFAULT_REFERENCE_PERCENTILE,
+    min_libraries: int = DEFAULT_REFERENCE_MIN_LIBRARIES,
+    n_libraries: int | None = None,
 ) -> EvidenceResult:
     """Write the combined result bundle to ``outdir``.
 
     The bundle holds every per-library locus, every pooled locus that overlaps
     one (as support in the audit tables), and the pooled-only loci that pass the
     cut-off.  Pooled-only loci below it are written to ``<phase>_exploratory/``.
+    ``n_libraries`` is the number of libraries in the run; with fewer than
+    ``min_libraries`` the reference needs that many instead (at least 2).
     """
     individual_dir = Path(individual_dir).resolve()
     pooled_dir = Path(pooled_dir).resolve()
@@ -363,6 +413,11 @@ def combine_evidence(
     overlaps = rc._find_overlaps(individual.loci.values(), pooled.loci.values(), 0)
     anchor_ids = {o.run_b.identifier for o in overlaps}
     pooled_only_ids = set(pooled.loci) - anchor_ids
+    libraries = anchor_libraries(overlaps, individual.call_rows)
+    min_libs = effective_min_libraries(min_libraries, n_libraries)
+    percentile = float(percentile)
+    if not (0.0 < percentile < 100.0):
+        raise EvidenceError(f"reference percentile must be between 0 and 100, not {percentile!r}")
 
     strict = {}
     for row in pooled.call_rows:
@@ -377,6 +432,13 @@ def combine_evidence(
         else:
             strict.setdefault(identifier, previous)
 
+    # ---- reference loci: anchors called in at least min_libs libraries ----
+    reference_ids = {
+        i for i in anchor_ids
+        if len(libraries.get(i, ())) >= min_libs and math.isfinite(strict.get(i, float("nan")))
+    }
+    reference_estimate = reference_cutoff([strict[i] for i in reference_ids], percentile)
+
     # ---- cut-off ----
     q = {i: float("nan") for i in pooled_only_ids}
     observed_check: dict[str, float] = {}
@@ -386,15 +448,27 @@ def combine_evidence(
     if cutoff_spec == "off":
         cutoff_value = float("-inf")
         source = "off (every pooled-only locus kept)"
-    elif cutoff_spec != "auto":
+    elif cutoff_spec not in ("auto", "decoy"):
         cutoff_value = float(cutoff_spec)
         source = "set by the user"
     elif not pooled_only_ids:
         cutoff_value = float("nan")
-        source = "auto (no pooled-only loci)"
+        source = f"{cutoff_spec} (no pooled-only loci)"
+    elif cutoff_spec == "auto":
+        if len(reference_ids) < min_auto_loci:
+            cutoff_value = floor
+            source = (f"floor {floor:g} (fewer than {min_auto_loci} reference loci called in "
+                      f"at least {min_libs} libraries)")
+        else:
+            estimate = reference_estimate
+            source = (f"auto ({percentile:g}th percentile of {len(reference_ids)} reference loci "
+                      f"called in at least {min_libs} libraries)")
+            if estimate < floor:
+                source += f"; estimate {estimate:.6g} raised to the floor {floor:g}"
+            cutoff_value = max(estimate, floor)
     elif len(pooled_only_ids) < min_auto_loci:
         cutoff_value = floor
-        source = f"floor {floor:g} (fewer than {min_auto_loci} pooled-only loci for an auto estimate)"
+        source = f"floor {floor:g} (fewer than {min_auto_loci} pooled-only loci for a decoy estimate)"
     else:
         reads_path = Path(phas_to_detect) if phas_to_detect else find_phas_to_detect(run_dir, phase)
         reads = load_cluster_reads(reads_path, pooled_only_ids) if reads_path and reads_path.is_file() else {}
@@ -416,7 +490,7 @@ def combine_evidence(
             qs = qvalues(obs, decoys, replicates)
             q = dict(zip(ids, qs.tolist()))
             estimate = auto_cutoff(obs, qs, fdr)
-            source = f"auto (target-decoy FDR <= {fdr:g}, {replicates} decoys per locus)"
+            source = f"decoy (target-decoy FDR <= {fdr:g}, {replicates} decoys per locus)"
             if estimate < floor:
                 source += f"; estimate {estimate:.6g} raised to the floor {floor:g}"
             cutoff_value = max(estimate, floor)
@@ -461,6 +535,8 @@ def combine_evidence(
             "start": locus.start,
             "end": locus.end,
             "category": "anchor" if is_anchor else "pooled_only",
+            "libraries": len(libraries.get(identifier, ())),
+            "reference": "yes" if identifier in reference_ids else "no",
             "Peak_Howell_score_strict": _fmt(strict.get(identifier)),
             "recomputed_strict": _fmt(observed_check.get(identifier)) if not is_anchor else "",
             "q_value": _fmt(q.get(identifier)) if not is_anchor else "",
@@ -468,17 +544,23 @@ def combine_evidence(
             "overlapping_individual_loci": ",".join(sorted(by_pooled.get(identifier, []))),
         })
     _write_rows(outdir / f"{phase}_pooled_evidence.tsv",
-                ["identifier", "achr", "start", "end", "category", "Peak_Howell_score_strict",
-                 "recomputed_strict", "q_value", "tier", "overlapping_individual_loci"], rows)
+                ["identifier", "achr", "start", "end", "category", "libraries", "reference",
+                 "Peak_Howell_score_strict", "recomputed_strict", "q_value", "tier",
+                 "overlapping_individual_loci"], rows)
 
-    anchor_scores = [strict.get(i, float("nan")) for i in anchor_ids]
-    finite_anchor = [s for s in anchor_scores if math.isfinite(s)]
-    if math.isfinite(cutoff_value):
-        anchors_above = sum(1 for s in finite_anchor if s >= cutoff_value)
-    elif cutoff_value < 0:
-        anchors_above = len(finite_anchor)
-    else:
-        anchors_above = 0
+    def at_or_above(ids) -> str:
+        scores = [strict.get(i, float("nan")) for i in ids]
+        finite = [v for v in scores if math.isfinite(v)]
+        if math.isfinite(cutoff_value):
+            above = sum(1 for v in finite if v >= cutoff_value)
+        elif cutoff_value < 0:
+            above = len(finite)
+        else:
+            above = 0
+        return f"{above} of {len(finite)}"
+
+    is_decoy = cutoff_spec == "decoy"
+    is_estimate = cutoff_spec in ("auto", "decoy")
     summary = {
         "phase": phase,
         "individual_results": str(individual_dir),
@@ -489,13 +571,18 @@ def combine_evidence(
         "pooled_only_loci": len(pooled_only_ids),
         "strict_cutoff": _fmt(cutoff_value) if not (not math.isfinite(cutoff_value) and cutoff_value < 0) else "off",
         "cutoff_source": source,
-        "target_fdr": fdr if cutoff_spec == "auto" else "",
-        "floor": floor if cutoff_spec == "auto" else "",
-        "decoy_scores": decoy_count,
-        "recomputed_score_mismatches": mismatches if cutoff_spec == "auto" else "",
+        "floor": floor if is_estimate else "",
+        "reference_min_libraries": min_libs,
+        "reference_loci": len(reference_ids),
+        "reference_percentile": _fmt(percentile),
+        "reference_estimate": _fmt(reference_estimate),
+        "target_fdr": fdr if is_decoy else "",
+        "decoy_scores": decoy_count if is_decoy else "",
+        "recomputed_score_mismatches": mismatches if is_decoy else "",
         "pooled_only_kept": len(kept_pooled_only),
         "pooled_only_exploratory": len(exploratory),
-        "anchors_at_or_above_cutoff": f"{anchors_above} of {len(finite_anchor)}",
+        "reference_at_or_above_cutoff": at_or_above(reference_ids),
+        "anchors_at_or_above_cutoff": at_or_above(anchor_ids),
         "combined_loci": result.summary["combined_loci"],
     }
     with (outdir / f"{phase}_evidence_summary.txt").open("w", encoding="utf-8") as handle:

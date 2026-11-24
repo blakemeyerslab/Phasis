@@ -16,7 +16,10 @@ from .env import getenv
 _CLEANUP_ONLY_FLAGS = {"-cleanup", "-cleanup_all", "-cleanup_index"}
 EVIDENCE_MODES = ("combined", "individual", "pooled")
 # Options that the combined mode sets itself for each of its two passes.
-_COMBINED_OPTIONS_WITH_VALUE = {"--evidence_mode", "--outdir", "--pooled_strict_howell_cutoff", "--pooled_fdr"}
+_COMBINED_OPTIONS_WITH_VALUE = {
+    "--evidence_mode", "--outdir", "--pooled_strict_howell_cutoff", "--pooled_fdr",
+    "--pooled_reference_percentile", "--pooled_reference_min_libraries",
+}
 _COMBINED_FLAGS = {"--pool_libraries", "--concat_libs"}
 
 
@@ -146,13 +149,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--pooled_strict_howell_cutoff",
         dest="pooled_strict_howell_cutoff",
         default="auto",
-        metavar="{auto,off,NUMBER}",
+        metavar="{auto,decoy,off,NUMBER}",
         help=(
             "Combined mode: minimum strict Howell score (Peak_Howell_score_strict) of loci "
             "found only in the pooled evidence; lower ones go to the exploratory tier. "
-            "auto sets it from the run's own data (target-decoy FDR, see --pooled_fdr), never "
-            "below -min_Howell_score, and uses -min_Howell_score itself when there are fewer "
-            "than 20 pooled-only loci; off keeps them all [default auto]"
+            "auto: the --pooled_reference_percentile of the pooled strict scores of reference "
+            "loci (pooled loci also called in at least --pooled_reference_min_libraries "
+            "libraries), never below -min_Howell_score, and -min_Howell_score itself with fewer "
+            "than 20 reference loci. decoy: target-decoy FDR estimate (see --pooled_fdr). "
+            "off keeps them all [default auto]"
+        ),
+    )
+    parser.add_argument(
+        "--pooled_reference_percentile",
+        dest="pooled_reference_percentile",
+        type=float,
+        default=5.0,
+        help="Combined mode with an auto cut-off: percentile of the reference loci's pooled strict scores used as the cut-off [default 5]",
+    )
+    parser.add_argument(
+        "--pooled_reference_min_libraries",
+        dest="pooled_reference_min_libraries",
+        type=int,
+        default=3,
+        help=(
+            "Combined mode with an auto cut-off: libraries whose per-library calls must overlap a "
+            "pooled locus for it to be a reference locus; lowered to the number of libraries in "
+            "the run when there are fewer, never below 2 [default 3]"
         ),
     )
     parser.add_argument(
@@ -160,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="pooled_fdr",
         type=float,
         default=0.05,
-        help="Combined mode with an auto cut-off: target false-discovery rate among kept pooled-only loci [default 0.05]",
+        help="Combined mode with the decoy cut-off: target false-discovery rate among kept pooled-only loci [default 0.05]",
     )
     parser.add_argument("--outdir", dest="outdir", metavar="DIR", type=str,
                         default="{phase}_results",
@@ -286,6 +309,12 @@ def _validate_args(args: argparse.Namespace) -> None:
             raise SystemExit(2)
         if not (0.0 < float(args.pooled_fdr) < 1.0):
             print("\nERROR: --pooled_fdr must be between 0 and 1\n")
+            raise SystemExit(2)
+        if not (0.0 < float(args.pooled_reference_percentile) < 100.0):
+            print("\nERROR: --pooled_reference_percentile must be between 0 and 100\n")
+            raise SystemExit(2)
+        if int(args.pooled_reference_min_libraries) < 2:
+            print("\nERROR: --pooled_reference_min_libraries must be at least 2\n")
             raise SystemExit(2)
         unique_libs = {os.path.abspath(str(x)) for x in (args.libs or [])}
         if len(unique_libs) < 2:
@@ -540,16 +569,24 @@ def _run_combined(argv: List[str], args: argparse.Namespace) -> int:
             fdr=float(args.pooled_fdr),
             floor=float(args.min_Howell_score),
             cores=max(1, int(args.cores) if int(args.cores) > 0 else (os.cpu_count() or 1)),
+            percentile=float(args.pooled_reference_percentile),
+            min_libraries=int(args.pooled_reference_min_libraries),
+            n_libraries=len({os.path.abspath(str(x)) for x in (args.libs or [])}),
         )
     s = result.summary
     print(
         f"  - Per-library loci: {s['individual_loci']}; pooled loci: {s['pooled_loci']} "
         f"({s['anchors']} also found per library, {s['pooled_only_loci']} pooled-only)."
     )
+    print(
+        f"  - Reference loci (also called in at least {s['reference_min_libraries']} libraries): "
+        f"{s['reference_loci']}."
+    )
     print(f"  - Strict Howell cut-off for pooled-only loci: {s['strict_cutoff']} ({s['cutoff_source']}).")
     print(
         f"  - Pooled-only loci kept: {s['pooled_only_kept']}; exploratory: {s['pooled_only_exploratory']}; "
-        f"anchors at or above the cut-off: {s['anchors_at_or_above_cutoff']}."
+        f"reference loci at or above the cut-off: {s['reference_at_or_above_cutoff']}; "
+        f"all anchors: {s['anchors_at_or_above_cutoff']}."
     )
     print(f"  - Combined loci: {s['combined_loci']}. Results: {outdir}")
     return 0
