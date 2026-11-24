@@ -34,6 +34,8 @@ loci are reported by default.
   (default 20). It was the first default, but in long, dense 24-nt clusters the
   decoys score as high as real loci: on tomato 24 nt it set 36.9, which only 5
   of 236 anchors reach, and on rice 24 nt no score reached an FDR of 5%.
+  `decoy` and `--pooled_fdr` are deprecated and will likely be removed in a
+  future release.
 - `{phase}_evidence_summary.txt` and `{phase}_pooled_evidence.tsv` in the
   combined results; the latter lists, for every pooled locus, the number of
   libraries whose calls overlap it and whether it is a reference locus.

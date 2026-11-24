@@ -359,7 +359,8 @@ loci differently depending on whether a per-library analysis supports them:
   remove phasing, and the cut-off is the lowest strict score at which the
   estimated false-discovery rate among kept pooled-only loci is at most
   `--pooled_fdr` (default 0.05). In long, dense 24-nt clusters the decoys score
-  as high as real loci, which makes this cut-off too strict there.
+  as high as real loci, which makes this cut-off too strict there. `decoy` is
+  deprecated and will likely be removed in a future release.
 - A number, for example `17.5`, uses that value.
 - `off` keeps every pooled-only locus.
 

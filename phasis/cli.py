@@ -156,7 +156,8 @@ def build_parser() -> argparse.ArgumentParser:
             "auto: the --pooled_reference_percentile of the pooled strict scores of reference "
             "loci (pooled loci also called in at least --pooled_reference_min_libraries "
             "libraries), never below -min_Howell_score, and -min_Howell_score itself with fewer "
-            "than 20 reference loci. decoy: target-decoy FDR estimate (see --pooled_fdr). "
+            "than 20 reference loci. decoy (deprecated, likely removed in a future release): "
+            "target-decoy FDR estimate (see --pooled_fdr). "
             "off keeps them all [default auto]"
         ),
     )
@@ -183,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="pooled_fdr",
         type=float,
         default=0.05,
-        help="Combined mode with the decoy cut-off: target false-discovery rate among kept pooled-only loci [default 0.05]",
+        help="Combined mode with the decoy cut-off (deprecated): target false-discovery rate among kept pooled-only loci [default 0.05]",
     )
     parser.add_argument("--outdir", dest="outdir", metavar="DIR", type=str,
                         default="{phase}_results",
@@ -307,6 +308,9 @@ def _validate_args(args: argparse.Namespace) -> None:
         except EvidenceError as exc:
             print(f"\nERROR: --pooled_strict_howell_cutoff: {exc}\n")
             raise SystemExit(2)
+        if args.pooled_strict_howell_cutoff == "decoy":
+            print("[WARN] --pooled_strict_howell_cutoff decoy is deprecated and will likely be removed "
+                  "in a future release; the default auto uses reference loci instead.")
         if not (0.0 < float(args.pooled_fdr) < 1.0):
             print("\nERROR: --pooled_fdr must be between 0 and 1\n")
             raise SystemExit(2)
