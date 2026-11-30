@@ -7,21 +7,38 @@ mode therefore treats the two kinds of pooled locus differently:
 * **Anchors** are pooled loci that overlap a locus called per library.  They
   are real loci seen in the pooled data.
 * **Pooled-only** loci overlap no per-library locus.  They are kept only when
-  their strict Howell score (``Peak_Howell_score_strict``) reaches a cut-off;
-  the others go to an exploratory tier and are not deleted.
+  they pass three tests; the others go to an exploratory tier and are not
+  deleted:
 
-With ``cutoff="auto"`` the cut-off comes from **reference loci**: the anchors
-whose overlapping per-library calls come from at least ``min_libraries``
-different libraries (3 by default; 2 when the run has only 2 libraries).
-Loci called in one or two libraries are often weak or false, so they are left
-out of the reference.  Each reference locus counts once, with its strict score
-from the pooled analysis, the same score the pooled-only loci are judged by:
-pooling raises the score of a locus, so per-library scores would set the bar
-too low.  The cut-off is the ``percentile``-th percentile (5 by default) of
-those scores: a pooled-only locus is kept when it scores at least as high as
-95 % of the reference loci.  It never goes below the floor
+  1. their strict Howell score (``Peak_Howell_score_strict``) reaches a cut-off;
+  2. their exact Howell score (``Howell_exact_support_score``, no +-1 nt
+     wobble) reaches a cut-off: in a dense pooled cluster, reads one nucleotide
+     off the register make chance phasing look stronger in the relaxed score;
+  3. they are not longer than a maximum length: pooled clusters of unrelated
+     siRNAs grow long, and a long cluster offers many windows for chance
+     phasing.
+
+With ``cutoff="auto"`` the strict cut-off comes from **reference loci**: the
+anchors whose overlapping per-library calls come from at least
+``min_libraries`` different libraries (3 by default; 2 when the run has only 2
+libraries).  Loci called in one or two libraries are often weak or false, so
+they are left out of the reference.  Each reference locus counts once, with its
+strict score from the pooled analysis, the same score the pooled-only loci are
+judged by: pooling raises the score of a locus, so per-library scores would set
+the bar too low.  The cut-off is the ``percentile``-th percentile (5 by
+default) of those scores: a pooled-only locus is kept when it scores at least
+as high as 95 % of the reference loci.  It never goes below the floor
 (``-min_Howell_score``), and it is the floor itself when there are fewer than
 20 reference loci.
+
+With ``exact_cutoff="auto"`` the exact cut-off is the same percentile of the
+reference loci's pooled exact scores; with fewer than 20 reference loci there
+is no exact cut-off.  With ``max_length="auto"`` the maximum length is the
+``100 - percentile``-th percentile (95th by default) of the lengths of the
+per-library calls: a locus that no single library supports should not be
+longer than the loci single libraries call.  Pooled loci, anchors included,
+are often much longer than that, because pooling joins neighbouring reads into
+long clusters.  With fewer than 20 per-library calls there is no maximum.
 
 ``cutoff="decoy"`` keeps the earlier target-decoy estimate: each pooled-only
 locus is scored again after its reads are moved by a random offset of 0 to
@@ -86,6 +103,48 @@ def parse_cutoff(value) -> float | str:
     if not math.isfinite(number) or number < 0:
         raise EvidenceError(f"cut-off must be a non-negative number, not {value!r}")
     return number
+
+
+def parse_exact_cutoff(value) -> float | str:
+    """Return 'auto', 'off' or a non-negative float."""
+    text = str(value if value is not None else "auto").strip().lower()
+    if text in {"auto", "off"}:
+        return text
+    try:
+        number = float(text)
+    except ValueError as exc:
+        raise EvidenceError(f"exact cut-off must be auto, off or a number, not {value!r}") from exc
+    if not math.isfinite(number) or number < 0:
+        raise EvidenceError(f"exact cut-off must be a non-negative number, not {value!r}")
+    return number
+
+
+def parse_max_length(value) -> int | str:
+    """Return 'auto', 'off' or a positive whole number of nucleotides."""
+    text = str(value if value is not None else "auto").strip().lower()
+    if text in {"auto", "off"}:
+        return text
+    try:
+        number = float(text)
+    except ValueError as exc:
+        raise EvidenceError(f"maximum length must be auto, off or a number of nucleotides, not {value!r}") from exc
+    if not math.isfinite(number) or number < 1 or number != int(number):
+        raise EvidenceError(f"maximum length must be a positive whole number of nucleotides, not {value!r}")
+    return int(number)
+
+
+def call_lengths(call_rows: Iterable[Mapping[str, str]]) -> list[int]:
+    """Length (end - start + 1) of each call row; rows without coordinates are skipped."""
+    out = []
+    for row in call_rows:
+        try:
+            start = int(str(row.get("start", "")).strip())
+            end = int(str(row.get("end", "")).strip())
+        except ValueError:
+            continue
+        if end >= start:
+            out.append(end - start + 1)
+    return out
 
 
 def auto_min_loci() -> int:
@@ -389,12 +448,15 @@ def combine_evidence(
     percentile: float = DEFAULT_REFERENCE_PERCENTILE,
     min_libraries: int = DEFAULT_REFERENCE_MIN_LIBRARIES,
     n_libraries: int | None = None,
+    exact_cutoff="auto",
+    max_length="auto",
 ) -> EvidenceResult:
     """Write the combined result bundle to ``outdir``.
 
     The bundle holds every per-library locus, every pooled locus that overlaps
     one (as support in the audit tables), and the pooled-only loci that pass the
-    cut-off.  Pooled-only loci below it are written to ``<phase>_exploratory/``.
+    strict cut-off, the exact cut-off and the maximum length.  The other
+    pooled-only loci are written to ``<phase>_exploratory/``.
     ``n_libraries`` is the number of libraries in the run; with fewer than
     ``min_libraries`` the reference needs that many instead (at least 2).
     """
@@ -402,6 +464,8 @@ def combine_evidence(
     pooled_dir = Path(pooled_dir).resolve()
     outdir = Path(outdir).resolve()
     cutoff_spec = parse_cutoff(cutoff)
+    exact_spec = parse_exact_cutoff(exact_cutoff)
+    length_spec = parse_max_length(max_length)
     replicates = int(replicates or decoy_replicates())
     min_auto_loci = int(min_auto_loci or auto_min_loci())
     floor = float(floor)
@@ -419,18 +483,25 @@ def combine_evidence(
     if not (0.0 < percentile < 100.0):
         raise EvidenceError(f"reference percentile must be between 0 and 100, not {percentile!r}")
 
-    strict = {}
-    for row in pooled.call_rows:
-        try:
-            value = float(row.get("Peak_Howell_score_strict", "nan"))
-        except ValueError:
-            value = float("nan")
-        identifier = str(row["identifier"])
-        previous = strict.get(identifier, float("nan"))
-        if math.isfinite(value) and not (math.isfinite(previous) and previous >= value):
-            strict[identifier] = value
-        else:
-            strict.setdefault(identifier, previous)
+    def best_score(column: str) -> dict[str, float]:
+        """Highest finite value of ``column`` per pooled locus (nan when none)."""
+        out: dict[str, float] = {}
+        for row in pooled.call_rows:
+            try:
+                value = float(row.get(column, "nan"))
+            except ValueError:
+                value = float("nan")
+            identifier = str(row["identifier"])
+            previous = out.get(identifier, float("nan"))
+            if math.isfinite(value) and not (math.isfinite(previous) and previous >= value):
+                out[identifier] = value
+            else:
+                out.setdefault(identifier, previous)
+        return out
+
+    strict = best_score("Peak_Howell_score_strict")
+    exact = best_score("Howell_exact_support_score")
+    locus_length = {i: locus.end - locus.start + 1 for i, locus in pooled.loci.items()}
 
     # ---- reference loci: anchors called in at least min_libs libraries ----
     reference_ids = {
@@ -438,6 +509,39 @@ def combine_evidence(
         if len(libraries.get(i, ())) >= min_libs and math.isfinite(strict.get(i, float("nan")))
     }
     reference_estimate = reference_cutoff([strict[i] for i in reference_ids], percentile)
+    reference_exact_estimate = reference_cutoff([exact.get(i, float("nan")) for i in reference_ids], percentile)
+
+    # ---- exact cut-off: the same percentile of the reference loci's exact scores ----
+    if exact_spec == "off":
+        exact_value = None
+        exact_source = "off"
+    elif exact_spec != "auto":
+        exact_value = float(exact_spec)
+        exact_source = "set by the user"
+    elif len(reference_ids) < min_auto_loci or not math.isfinite(reference_exact_estimate):
+        exact_value = None
+        exact_source = f"none (fewer than {min_auto_loci} reference loci called in at least {min_libs} libraries)"
+    else:
+        exact_value = reference_exact_estimate
+        exact_source = (f"auto ({percentile:g}th percentile of the exact scores of {len(reference_ids)} "
+                        f"reference loci)")
+
+    # ---- maximum length: the (100 - percentile)th percentile of per-library call lengths ----
+    individual_lengths = call_lengths(individual.call_rows)
+    length_percentile = 100.0 - percentile
+    if length_spec == "off":
+        length_value = None
+        length_source = "off"
+    elif length_spec != "auto":
+        length_value = int(length_spec)
+        length_source = "set by the user"
+    elif len(individual_lengths) < min_auto_loci:
+        length_value = None
+        length_source = f"none (fewer than {min_auto_loci} per-library calls)"
+    else:
+        length_value = int(math.floor(np.percentile(np.asarray(individual_lengths, dtype=float), length_percentile)))
+        length_source = (f"auto ({length_percentile:g}th percentile of the lengths of "
+                         f"{len(individual_lengths)} per-library calls)")
 
     # ---- cut-off ----
     q = {i: float("nan") for i in pooled_only_ids}
@@ -447,7 +551,7 @@ def combine_evidence(
     source = ""
     if cutoff_spec == "off":
         cutoff_value = float("-inf")
-        source = "off (every pooled-only locus kept)"
+        source = "off (no strict Howell cut-off)"
     elif cutoff_spec not in ("auto", "decoy"):
         cutoff_value = float(cutoff_spec)
         source = "set by the user"
@@ -501,7 +605,21 @@ def combine_evidence(
         value = strict.get(identifier, float("nan"))
         return bool(math.isfinite(value) and math.isfinite(cutoff_value) and value >= cutoff_value)
 
-    kept_pooled_only = {i for i in pooled_only_ids if passes(i)}
+    def failed_tests(identifier: str) -> list[str]:
+        """Tests a pooled-only locus fails: strict, exact and/or length."""
+        failed = []
+        if not passes(identifier):
+            failed.append("strict")
+        if exact_value is not None:
+            value = exact.get(identifier, float("nan"))
+            if not (math.isfinite(value) and value >= exact_value):
+                failed.append("exact")
+        if length_value is not None and locus_length[identifier] > length_value:
+            failed.append("length")
+        return failed
+
+    failed = {i: failed_tests(i) for i in pooled_only_ids}
+    kept_pooled_only = {i for i in pooled_only_ids if not failed[i]}
     exploratory = pooled_only_ids - kept_pooled_only
 
     # ---- combined bundle ----
@@ -534,19 +652,22 @@ def combine_evidence(
             "achr": locus.chromosome,
             "start": locus.start,
             "end": locus.end,
+            "length": locus_length[identifier],
             "category": "anchor" if is_anchor else "pooled_only",
             "libraries": len(libraries.get(identifier, ())),
             "reference": "yes" if identifier in reference_ids else "no",
             "Peak_Howell_score_strict": _fmt(strict.get(identifier)),
+            "Howell_exact_support_score": _fmt(exact.get(identifier)),
             "recomputed_strict": _fmt(observed_check.get(identifier)) if not is_anchor else "",
             "q_value": _fmt(q.get(identifier)) if not is_anchor else "",
             "tier": "supports_individual" if is_anchor else ("kept" if identifier in kept_pooled_only else "exploratory"),
+            "failed_tests": "" if is_anchor else ",".join(failed[identifier]),
             "overlapping_individual_loci": ",".join(sorted(by_pooled.get(identifier, []))),
         })
     _write_rows(outdir / f"{phase}_pooled_evidence.tsv",
-                ["identifier", "achr", "start", "end", "category", "libraries", "reference",
-                 "Peak_Howell_score_strict", "recomputed_strict", "q_value", "tier",
-                 "overlapping_individual_loci"], rows)
+                ["identifier", "achr", "start", "end", "length", "category", "libraries", "reference",
+                 "Peak_Howell_score_strict", "Howell_exact_support_score", "recomputed_strict", "q_value",
+                 "tier", "failed_tests", "overlapping_individual_loci"], rows)
 
     def at_or_above(ids) -> str:
         scores = [strict.get(i, float("nan")) for i in ids]
@@ -579,8 +700,16 @@ def combine_evidence(
         "target_fdr": fdr if is_decoy else "",
         "decoy_scores": decoy_count if is_decoy else "",
         "recomputed_score_mismatches": mismatches if is_decoy else "",
+        "exact_cutoff": _fmt(exact_value) if exact_value is not None else "none",
+        "exact_cutoff_source": exact_source,
+        "reference_exact_estimate": _fmt(reference_exact_estimate),
+        "max_length": length_value if length_value is not None else "none",
+        "max_length_source": length_source,
         "pooled_only_kept": len(kept_pooled_only),
         "pooled_only_exploratory": len(exploratory),
+        "pooled_only_failing_strict": sum(1 for i in pooled_only_ids if "strict" in failed[i]),
+        "pooled_only_failing_exact": sum(1 for i in pooled_only_ids if "exact" in failed[i]),
+        "pooled_only_failing_length": sum(1 for i in pooled_only_ids if "length" in failed[i]),
         "reference_at_or_above_cutoff": at_or_above(reference_ids),
         "anchors_at_or_above_cutoff": at_or_above(anchor_ids),
         "combined_loci": result.summary["combined_loci"],

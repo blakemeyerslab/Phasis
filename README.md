@@ -337,11 +337,13 @@ loci differently depending on whether a per-library analysis supports them:
 - Every locus called in a single library is kept, exactly as in `individual` mode.
 - A pooled locus that overlaps a per-library locus supports it and adds nothing new.
 - A pooled locus that overlaps no per-library locus (pooled-only) is kept only
-  if its strict Howell score (`Peak_Howell_score_strict`) reaches a cut-off.
-  Pooled-only loci below the cut-off are written to `{phase}_exploratory/`,
-  not deleted.
+  if it passes three tests, described below: its strict Howell score reaches a
+  cut-off, its exact Howell score reaches a cut-off, and it is not longer than
+  a maximum length. Pooled-only loci that fail any test are written to
+  `{phase}_exploratory/`, not deleted.
 
-`--pooled_strict_howell_cutoff` sets that cut-off:
+`--pooled_strict_howell_cutoff` sets the cut-off on the strict Howell score
+(`Peak_Howell_score_strict`):
 
 - `auto` (default) sets it from **reference loci**: pooled loci that overlap
   per-library calls from at least 3 different libraries
@@ -362,13 +364,38 @@ loci differently depending on whether a per-library analysis supports them:
   as high as real loci, which makes this cut-off too strict there. `decoy` is
   deprecated and will likely be removed in a future release.
 - A number, for example `17.5`, uses that value.
-- `off` keeps every pooled-only locus.
+- `off` applies no strict cut-off.
 
-`{phase}_evidence_summary.txt` records the cut-off and how it was set, the
-number of loci of each kind and of reference loci, and how many reference loci
-and anchors reach the cut-off. `{phase}_pooled_evidence.tsv` lists every pooled
-locus with the number of libraries whose calls overlap it, whether it is a
-reference locus, its strict score and its tier.
+`--pooled_exact_howell_cutoff` sets the cut-off on the exact Howell score
+(`Howell_exact_support_score`), which counts only reads exactly in register,
+without the ±1 nt wobble of the relaxed score. In a dense pooled cluster, reads
+one nucleotide off the register make chance phasing look stronger. `auto`
+(default) uses the same percentile of the reference loci's pooled exact scores
+as the strict cut-off; with fewer than 20 reference loci there is no exact
+cut-off. A number uses that value; `off` applies none.
+
+`--pooled_max_length` sets the maximum length of a pooled-only locus. Pooled
+clusters of unrelated small RNAs grow long, and a long cluster offers many
+windows for chance phasing. `auto` (default) uses the 95th percentile of the
+lengths of the per-library calls (100 minus `--pooled_reference_percentile`):
+a locus that no single library supports should not be longer than the loci
+single libraries call. Pooled loci that a library supports are often much
+longer than that, because pooling joins neighbouring reads into one cluster;
+they are not affected. With fewer than 20 per-library calls there is no
+maximum. A number of nucleotides uses that value; `off` applies none.
+
+On the tomato and rice sets (100 libraries each), the three tests keep 67 of
+2,035 and 104 of 3,756 pooled-only 24-*PHAS* loci. In a manual review of the 210
+tomato loci kept by the strict cut-off alone, 34 were judged real; the three
+tests keep 31 of those 34 and 36 of the 176 others.
+
+`{phase}_evidence_summary.txt` records each cut-off and the maximum length and
+how they were set, the number of loci of each kind and of reference loci, how
+many pooled-only loci fail each test, and how many reference loci and anchors
+reach the strict cut-off. `{phase}_pooled_evidence.tsv` lists every pooled
+locus with its length, the number of libraries whose calls overlap it, whether
+it is a reference locus, its strict and exact scores, its tier and, for
+pooled-only loci, the tests it fails.
 
 The combined mode runs the per-library analysis and then the pooled analysis in
 the same run directory, sharing the reference index and processed libraries, so
@@ -392,6 +419,8 @@ mode alone is guaranteed to recover every locus found by the other.
 | `-cores` | CPU count; `0` uses all available cores within detected allocation limits. |
 | `--evidence_mode` | `combined` (default), `individual` or `pooled`; see above. |
 | `--pooled_strict_howell_cutoff` | Combined mode: `auto` (default), `decoy`, `off` or a number. |
+| `--pooled_exact_howell_cutoff` | Combined mode: `auto` (default), `off` or a number. |
+| `--pooled_max_length` | Combined mode: `auto` (default), `off` or a length in nt. |
 | `--pool_libraries` | Same as `--evidence_mode pooled`. |
 | `--outdir` | Final output directory; supports `{phase}` in its name. |
 

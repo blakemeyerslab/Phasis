@@ -141,7 +141,9 @@ flag is needed.
 | `-phasisScoreCutoff` | Phasis-score cutoff; phase-dependent limits also apply. |
 | `-min_Howell_score` | Minimum relaxed Howell score (`Peak_Howell_score`) of every locus; default 12.5. |
 | `--pooled_strict_howell_cutoff` | Combined evidence mode: minimum strict Howell score (`Peak_Howell_score_strict`) of pooled-only loci; `auto` (default), `decoy`, `off` or a number. `auto` uses a percentile of the pooled strict scores of reference loci, never goes below `-min_Howell_score` and equals it with fewer than 20 reference loci. |
-| `--pooled_reference_percentile` | Combined evidence mode with `auto`: percentile of the reference loci's scores used as the cut-off; default 5. |
+| `--pooled_exact_howell_cutoff` | Combined evidence mode: minimum exact Howell score (`Howell_exact_support_score`, no ±1 nt wobble) of pooled-only loci; `auto` (default), `off` or a number. `auto` uses the same percentile of the pooled exact scores of reference loci; none with fewer than 20 reference loci. |
+| `--pooled_max_length` | Combined evidence mode: maximum length (nt) of pooled-only loci; `auto` (default), `off` or a number. `auto` uses the (100 minus `--pooled_reference_percentile`)th percentile, 95th by default, of the lengths of the per-library calls; none with fewer than 20 per-library calls. |
+| `--pooled_reference_percentile` | Combined evidence mode with `auto`: percentile of the reference loci's strict and exact scores used as the cut-offs, default 5; the maximum length uses 100 minus this percentile of the per-library call lengths. |
 | `--pooled_reference_min_libraries` | Combined evidence mode with `auto`: libraries whose per-library calls must overlap a pooled locus for it to be a reference locus; default 3, lowered to the number of libraries in the run when there are fewer, never below 2. |
 | `--pooled_fdr` | Combined evidence mode with `decoy`: target false-discovery rate among kept pooled-only loci; default 0.05. `decoy` and this option are deprecated and will likely be removed in a future release. |
 

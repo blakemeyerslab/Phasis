@@ -10,8 +10,10 @@ loci are reported by default.
 - `--evidence_mode {combined,individual,pooled}`. The new default, `combined`,
   runs the per-library and the pooled analysis in the same run directory and
   combines them: every per-library locus is kept; pooled loci that overlap one
-  are reported as support; pooled-only loci are kept when their strict Howell
-  score reaches `--pooled_strict_howell_cutoff`, and the others are written to
+  are reported as support; pooled-only loci are kept when their strict and
+  exact Howell scores reach `--pooled_strict_howell_cutoff` and
+  `--pooled_exact_howell_cutoff` and they are not longer than
+  `--pooled_max_length`; the others are written to
   `{phase}_exploratory/`. With one library, or `-steps` other than `both`,
   Phasis runs `individual`, the former default. `--pool_libraries` is the same
   as `--evidence_mode pooled`.
@@ -36,9 +38,24 @@ loci are reported by default.
   of 236 anchors reach, and on rice 24 nt no score reached an FDR of 5%.
   `decoy` and `--pooled_fdr` are deprecated and will likely be removed in a
   future release.
+- `--pooled_exact_howell_cutoff {auto,off,NUMBER}` and
+  `--pooled_max_length {auto,off,NT}`, two more tests for pooled-only loci. The
+  exact Howell score counts only reads exactly in register; in dense pooled
+  clusters, reads one nucleotide off the register inflate the relaxed score of
+  chance phasing. `auto` uses the same percentile of the reference loci's
+  pooled exact scores as the strict cut-off (none with fewer than 20 reference
+  loci). The maximum length is, with `auto`, the 95th percentile of the
+  per-library call lengths (100 minus `--pooled_reference_percentile`; none
+  with fewer than 20 per-library calls): pooled clusters of unrelated small
+  RNAs grow long and give chance phasing many windows. In a manual review of
+  the 210 tomato pooled-only 24-*PHAS* loci that the strict cut-off alone kept,
+  34 were judged real; with the two tests (exact 11.9, maximum 22,191 nt) 67
+  loci are kept, 31 of the 34 among them. Rice 24 nt: 104 of 3,756 pooled-only
+  loci kept, against 306 before.
 - `{phase}_evidence_summary.txt` and `{phase}_pooled_evidence.tsv` in the
-  combined results; the latter lists, for every pooled locus, the number of
-  libraries whose calls overlap it and whether it is a reference locus.
+  combined results; the latter lists, for every pooled locus, its length, the
+  number of libraries whose calls overlap it, whether it is a reference locus,
+  its strict and exact scores and, for pooled-only loci, the tests it fails.
 
 ### Changed
 

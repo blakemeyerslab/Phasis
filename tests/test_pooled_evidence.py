@@ -104,23 +104,56 @@ class CliTests(unittest.TestCase):
             self._args(libs + ["--pooled_strict_howell_cutoff", "x"])
         args = self._args(libs)
         self.assertEqual((args.pooled_reference_percentile, args.pooled_reference_min_libraries), (5.0, 3))
+        self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), ("auto", "auto"))
+        args = self._args(libs + ["--pooled_exact_howell_cutoff", "11.5", "--pooled_max_length", "20000"])
+        self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), (11.5, 20000))
+        args = self._args(libs + ["--pooled_exact_howell_cutoff", "off", "--pooled_max_length", "OFF"])
+        self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), ("off", "off"))
         for bad in (["--pooled_reference_percentile", "0"], ["--pooled_reference_percentile", "100"],
-                    ["--pooled_reference_min_libraries", "1"]):
+                    ["--pooled_reference_min_libraries", "1"], ["--pooled_exact_howell_cutoff", "decoy"],
+                    ["--pooled_exact_howell_cutoff", "-2"], ["--pooled_max_length", "0"],
+                    ["--pooled_max_length", "2.5"], ["--pooled_max_length", "long"]):
             with self.assertRaises(SystemExit):
                 self._args(libs + bad)
 
     def test_pass_arguments_drop_the_combined_options(self):
         argv = ["-libs", "a", "b", "--outdir=x", "--evidence_mode", "combined", "-phase", "24",
                 "--pooled_strict_howell_cutoff", "auto", "--pooled_fdr", "0.1", "--pool_libraries", "-cores", "4",
-                "--pooled_reference_percentile", "10", "--pooled_reference_min_libraries=4"]
+                "--pooled_reference_percentile", "10", "--pooled_reference_min_libraries=4",
+                "--pooled_exact_howell_cutoff", "12", "--pooled_max_length=30000"]
         self.assertEqual(cli._strip_combined_options(argv), ["-libs", "a", "b", "-phase", "24", "-cores", "4"])
 
 
-def _set_strict(directory, phase, values):
+class ParseTests(unittest.TestCase):
+    def test_parse_exact_cutoff_and_max_length(self):
+        self.assertEqual(pe.parse_exact_cutoff("Auto"), "auto")
+        self.assertEqual(pe.parse_exact_cutoff("off"), "off")
+        self.assertEqual(pe.parse_exact_cutoff("11.88"), 11.88)
+        self.assertEqual(pe.parse_max_length("auto"), "auto")
+        self.assertEqual(pe.parse_max_length("22192"), 22192)
+        self.assertEqual(pe.parse_max_length("2e4"), 20000)
+        for bad in ("decoy", "-1", "nan", "x"):
+            with self.assertRaises(pe.EvidenceError):
+                pe.parse_exact_cutoff(bad)
+        for bad in ("0", "-5", "1.5", "inf", "x"):
+            with self.assertRaises(pe.EvidenceError):
+                pe.parse_max_length(bad)
+
+    def test_call_lengths(self):
+        rows = [{"start": "100", "end": "199"}, {"start": "5", "end": "5"}, {"start": "", "end": "9"},
+                {"start": "50", "end": "40"}]
+        self.assertEqual(pe.call_lengths(rows), [100, 1])
+
+
+def _set_column(directory, phase, column, values):
     path = os.path.join(directory, f"{phase}_calls.tsv")
     df = pd.read_csv(path, sep="\t")
-    df["Peak_Howell_score_strict"] = [values[i] for i in df["identifier"]]
+    df[column] = [values[i] for i in df["identifier"]]
     df.to_csv(path, sep="\t", index=False)
+
+
+def _set_strict(directory, phase, values):
+    _set_column(directory, phase, "Peak_Howell_score_strict", values)
 
 
 class CombineEvidenceTests(unittest.TestCase):
@@ -254,9 +287,10 @@ class ReferenceCutoffTests(unittest.TestCase):
         self.assertAlmostEqual(pe.reference_cutoff([10.0, 20.0], 5), 10.5)
         self.assertTrue(np.isnan(pe.reference_cutoff([float("nan")], 5)))
 
-    def _runs(self, root, n_reference=4):
+    def _runs(self, root, n_reference=4, extra_pooled_only=()):
         """Per-library loci: reference anchors seen in 3 libraries, one anchor whose
-        3 libraries come from two per-library loci, one anchor seen in 1 library."""
+        3 libraries come from two per-library loci, one anchor seen in 1 library.
+        ``extra_pooled_only`` adds (identifier, strict score) pooled-only loci."""
         phase = 21
         ind = os.path.join(root, "21_results_individual")
         pool = os.path.join(root, "21_results_pooled")
@@ -278,9 +312,10 @@ class ReferenceCutoffTests(unittest.TestCase):
         pool_loci.append(_locus("3:1000..1400", "3", 1000, 1400, ("ALL_LIBS", "py")))
         strict["3:1000..1400"] = 5.0
         # pooled-only loci
-        for pid, value in (("4:1000..1400", 30.0), ("4:5000..5400", 20.5), ("4:9000..9400", 19.0)):
-            pool_loci.append(_locus(pid, "4", int(pid.split(":")[1].split("..")[0]), int(pid.split("..")[1]),
-                                    ("ALL_LIBS", "q" + pid[-4:])))
+        for pid, value in (("4:1000..1400", 30.0), ("4:5000..5400", 20.5), ("4:9000..9400", 19.0),
+                           *extra_pooled_only):
+            pool_loci.append(_locus(pid, pid.split(":")[0], int(pid.split(":")[1].split("..")[0]),
+                                    int(pid.split("..")[1]), ("ALL_LIBS", "q" + pid.replace(":", "_"))))
             strict[pid] = value
         _write_result_directory(ind, phase=phase, loci=ind_loci)
         _write_result_directory(pool, phase=phase, loci=pool_loci)
@@ -332,6 +367,83 @@ class ReferenceCutoffTests(unittest.TestCase):
             self.assertIn("raised to the floor 25", raised.cutoff_source)
             with self.assertRaises(pe.EvidenceError):
                 pe.combine_evidence(ind, pool, os.path.join(root, "c"), run_dir=root, percentile=0)
+
+
+class ExactAndLengthTests(unittest.TestCase):
+    """The exact cut-off and the maximum length for pooled-only loci."""
+
+    _runs = ReferenceCutoffTests._runs
+
+    # Exact scores: the five reference loci, the one-library anchor, then the pooled-only loci.
+    EXACT = {
+        "1:1050..1550": 10.0, "1:11050..11550": 12.0, "1:21050..21550": 14.0, "1:31050..31550": 16.0,
+        "2:1000..1900": 30.0, "3:1000..1400": 2.0,
+        "4:1000..1400": 20.0,   # passes everything
+        "4:5000..5400": 9.0,    # passes the strict cut-off, fails the exact one
+        "4:9000..9400": 15.0,   # fails the strict cut-off only
+        "5:1000..3000": 25.0,   # 2,001 nt: fails the length only
+    }
+
+    def _setup(self, root):
+        ind, pool = self._runs(root, extra_pooled_only=(("5:1000..3000", 35.0),))
+        _set_column(pool, 21, "Howell_exact_support_score", self.EXACT)
+        return ind, pool
+
+    def test_auto_exact_cutoff_and_maximum_length(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._setup(root)
+            out = os.path.join(root, "21_results")
+            result = pe.combine_evidence(ind, pool, out, run_dir=root, min_auto_loci=1, floor=0.0, n_libraries=3)
+            s = result.summary
+            self.assertAlmostEqual(float(s["exact_cutoff"]), float(np.percentile([10.0, 12.0, 14.0, 16.0, 30.0], 5)),
+                                   places=4)
+            self.assertIn("5th percentile of the exact scores of 5 reference loci", s["exact_cutoff_source"])
+            # per-library calls: 12 of 501 nt (4 loci x 3 libraries) and 4 of 401 nt
+            lengths = [501] * 12 + [401] * 4
+            self.assertEqual(s["max_length"], int(np.floor(np.percentile(lengths, 95))))
+            self.assertIn("95th percentile of the lengths of 16 per-library calls", s["max_length_source"])
+            self.assertEqual((s["pooled_only_kept"], s["pooled_only_exploratory"]), (1, 3))
+            self.assertEqual((s["pooled_only_failing_strict"], s["pooled_only_failing_exact"],
+                              s["pooled_only_failing_length"]), (1, 1, 1))
+            rows = pd.read_csv(os.path.join(out, "21_pooled_evidence.tsv"), sep="\t",
+                               keep_default_na=False).set_index("identifier")
+            self.assertEqual(rows.loc["4:1000..1400", "tier"], "kept")
+            self.assertEqual(rows.loc["4:1000..1400", "failed_tests"], "")
+            self.assertEqual(rows.loc["4:5000..5400", "failed_tests"], "exact")
+            self.assertEqual(rows.loc["4:9000..9400", "failed_tests"], "strict")
+            self.assertEqual(rows.loc["5:1000..3000", "failed_tests"], "length")
+            self.assertEqual(rows.loc["5:1000..3000", "length"], 2001)
+            self.assertEqual(rows.loc["2:1000..1900", "failed_tests"], "")
+            self.assertEqual(float(rows.loc["4:5000..5400", "Howell_exact_support_score"]), 9.0)
+            explore = pd.read_csv(os.path.join(out, "21_exploratory", "21_calls.tsv"), sep="\t")
+            self.assertEqual(set(explore.identifier), {"4:5000..5400", "4:9000..9400", "5:1000..3000"})
+            calls = pd.read_csv(os.path.join(out, "21_calls.tsv"), sep="\t")
+            self.assertEqual(set(calls.loc[calls.alib == "ALL_LIBS", "identifier"]), {"4:1000..1400"})
+
+    def test_user_values_and_off(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._setup(root)
+            both_off = pe.combine_evidence(ind, pool, os.path.join(root, "a"), run_dir=root, min_auto_loci=1,
+                                           floor=0.0, n_libraries=3, exact_cutoff="off", max_length="off")
+            self.assertEqual((both_off.summary["exact_cutoff"], both_off.summary["max_length"]), ("none", "none"))
+            self.assertEqual(both_off.summary["pooled_only_kept"], 3)  # only the strict cut-off applies
+            user = pe.combine_evidence(ind, pool, os.path.join(root, "b"), run_dir=root, min_auto_loci=1,
+                                       floor=0.0, n_libraries=3, cutoff="off", exact_cutoff=16.0, max_length=401)
+            self.assertEqual(user.summary["exact_cutoff_source"], "set by the user")
+            self.assertEqual(user.summary["max_length"], 401)
+            # 4:1000 (exact 20, 401 nt) kept; 4:5000 exact 9 and 4:9000 exact 15 fail; 5:1000 too long
+            self.assertEqual(user.summary["pooled_only_kept"], 1)
+            self.assertEqual(user.summary["cutoff_source"], "off (no strict Howell cut-off)")
+
+    def test_no_auto_limits_with_few_loci(self):
+        with tempfile.TemporaryDirectory() as root:
+            ind, pool = self._setup(root)
+            result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, n_libraries=3)
+            s = result.summary
+            self.assertEqual((s["exact_cutoff"], s["max_length"]), ("none", "none"))
+            self.assertIn("fewer than 20 reference loci", s["exact_cutoff_source"])
+            self.assertIn("fewer than 20 per-library calls", s["max_length_source"])
+            self.assertEqual((s["pooled_only_failing_exact"], s["pooled_only_failing_length"]), (0, 0))
 
 
 if __name__ == "__main__":
