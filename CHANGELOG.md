@@ -1,9 +1,15 @@
 # Changelog
 
-## 2.8.9 - unreleased
+## 2.8.9 - 2026-12-02
 
-In development on dev/v2.8.9. The default results are those of 2.8.8; the
-combined evidence mode is optional.
+The default results are those of 2.8.8; the combined evidence mode is
+optional. Installed from the source archive into new environments and run on
+the README maize example (21- and 24-nt runs), 2.8.9 gave every result table
+identical to 2.8.8 with the dependencies of 2.8.8, and the same loci, classes
+and phasiRNAs with NumPy 2.5.5, pandas 3.1.2 and scikit-learn 1.9.1 (scores
+within a relative 1e-13). The same comparisons on macOS (Apple silicon,
+chromosomes 9 and 10 of the example) agreed in the same way, and the test suite
+passed on both systems with both sets of dependencies.
 
 ### Added
 
