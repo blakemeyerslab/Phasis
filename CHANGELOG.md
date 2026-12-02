@@ -2,21 +2,26 @@
 
 ## 2.8.9 - unreleased
 
-In development on dev/v2.8.9. Unlike 2.8.5 to 2.8.8, this version changes which
-loci are reported by default.
+In development on dev/v2.8.9. The default results are those of 2.8.8; the
+combined evidence mode is optional.
 
 ### Added
 
-- `--evidence_mode {combined,individual,pooled}`. The new default, `combined`,
-  runs the per-library and the pooled analysis in the same run directory and
-  combines them: every per-library locus is kept; pooled loci that overlap one
-  are reported as support; pooled-only loci are kept when their strict and
-  exact Howell scores reach `--pooled_strict_howell_cutoff` and
-  `--pooled_exact_howell_cutoff` and they are not longer than
-  `--pooled_max_length`; the others are written to
-  `{phase}_exploratory/`. With one library, or `-steps` other than `both`,
-  Phasis runs `individual`, the former default. `--pool_libraries` is the same
-  as `--evidence_mode pooled`.
+- `--evidence_mode {individual,combined,pooled}`. `individual` stays the
+  default. `combined` runs the per-library and the pooled analysis in the same
+  run directory and combines them: every per-library locus is kept; pooled
+  loci that overlap one are reported as support; pooled-only loci are kept
+  when their strict and exact Howell scores reach
+  `--pooled_strict_howell_cutoff` and `--pooled_exact_howell_cutoff` and they
+  are not longer than `--pooled_max_length`; the others are reported as
+  *PHAS*-like in `{phase}_PHAS_like/`, after the per-library *PHAS*-like loci,
+  with `evidence_reason` `pooled_only_failed_<tests>`. With one library, or
+  `-steps` other than `both`, it runs `individual`. `--pool_libraries` is the
+  same as `--evidence_mode pooled`. `combined` was the default during
+  development; full runs on tomato, rice and the maize example showed that it
+  doubles the run time, adds almost nothing for 21-*PHAS* (0, 0 and 1 locus),
+  and that the 67 and 104 pooled-only 24-*PHAS* loci it keeps on tomato and
+  rice still need manual review.
 - `--pooled_strict_howell_cutoff {auto,decoy,off,NUMBER}`. `auto` (default)
   sets the cut-off from reference loci: pooled loci overlapping per-library
   calls from at least 3 different libraries

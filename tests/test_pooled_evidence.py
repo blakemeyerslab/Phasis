@@ -90,31 +90,37 @@ class CliTests(unittest.TestCase):
 
     def test_modes(self):
         libs = ["-libs", "a.tag", "b.tag", "-reference", "g.fa"]
-        self.assertEqual(self._args(libs).evidence_mode, "combined")
+        combined = libs + ["--evidence_mode", "combined"]
+        self.assertEqual(self._args(libs).evidence_mode, "individual")
         self.assertFalse(self._args(libs).concat_libs)
+        self.assertEqual(self._args(combined).evidence_mode, "combined")
+        self.assertFalse(self._args(combined).concat_libs)
         self.assertEqual(self._args(libs + ["--pool_libraries"]).evidence_mode, "pooled")
         self.assertTrue(self._args(libs + ["--pool_libraries"]).concat_libs)
         self.assertEqual(self._args(libs + ["--evidence_mode", "individual"]).evidence_mode, "individual")
-        self.assertEqual(self._args(["-libs", "a.tag", "-reference", "g.fa"]).evidence_mode, "individual")
-        self.assertEqual(self._args(libs + ["-steps", "cfind"]).evidence_mode, "individual")
-        self.assertEqual(self._args(libs + ["--pooled_strict_howell_cutoff", "17.5"]).pooled_strict_howell_cutoff, 17.5)
+        self.assertEqual(self._args(["-libs", "a.tag", "-reference", "g.fa", "--evidence_mode", "combined"]).evidence_mode,
+                         "individual")
+        self.assertEqual(self._args(combined + ["-steps", "cfind"]).evidence_mode, "individual")
+        self.assertEqual(self._args(combined + ["--pooled_strict_howell_cutoff", "17.5"]).pooled_strict_howell_cutoff, 17.5)
         with self.assertRaises(SystemExit):
             self._args(libs + ["--pool_libraries", "--evidence_mode", "individual"])
         with self.assertRaises(SystemExit):
-            self._args(libs + ["--pooled_strict_howell_cutoff", "x"])
-        args = self._args(libs)
+            self._args(libs + ["--pool_libraries", "--evidence_mode", "combined"])
+        with self.assertRaises(SystemExit):
+            self._args(combined + ["--pooled_strict_howell_cutoff", "x"])
+        args = self._args(combined)
         self.assertEqual((args.pooled_reference_percentile, args.pooled_reference_min_libraries), (5.0, 3))
         self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), ("auto", "auto"))
-        args = self._args(libs + ["--pooled_exact_howell_cutoff", "11.5", "--pooled_max_length", "20000"])
+        args = self._args(combined + ["--pooled_exact_howell_cutoff", "11.5", "--pooled_max_length", "20000"])
         self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), (11.5, 20000))
-        args = self._args(libs + ["--pooled_exact_howell_cutoff", "off", "--pooled_max_length", "OFF"])
+        args = self._args(combined + ["--pooled_exact_howell_cutoff", "off", "--pooled_max_length", "OFF"])
         self.assertEqual((args.pooled_exact_howell_cutoff, args.pooled_max_length), ("off", "off"))
         for bad in (["--pooled_reference_percentile", "0"], ["--pooled_reference_percentile", "100"],
                     ["--pooled_reference_min_libraries", "1"], ["--pooled_exact_howell_cutoff", "decoy"],
                     ["--pooled_exact_howell_cutoff", "-2"], ["--pooled_max_length", "0"],
                     ["--pooled_max_length", "2.5"], ["--pooled_max_length", "long"]):
             with self.assertRaises(SystemExit):
-                self._args(libs + bad)
+                self._args(combined + bad)
 
     def test_pass_arguments_drop_the_combined_options(self):
         argv = ["-libs", "a", "b", "--outdir=x", "--evidence_mode", "combined", "-phase", "24",
@@ -179,13 +185,63 @@ class CombineEvidenceTests(unittest.TestCase):
                 calls = pd.read_csv(os.path.join(out, "21_calls.tsv"), sep="\t")
                 self.assertEqual(set(calls.loc[calls.alib != "ALL_LIBS", "identifier"]), {"1:1000..1500", "1:9000..9400"})
                 self.assertEqual(result.summary["pooled_only_kept"], kept)
-                self.assertEqual(result.summary["pooled_only_exploratory"], explore)
+                self.assertEqual(result.summary["pooled_only_phas_like"], explore)
                 self.assertEqual(len(calls.loc[calls.alib == "ALL_LIBS"]), kept)
-                expl = pd.read_csv(os.path.join(out, "21_exploratory", "21_calls.tsv"), sep="\t")
-                self.assertEqual(len(expl), explore)
+                like = pd.read_csv(os.path.join(out, "21_PHAS_like", "21_PHAS_like_calls.tsv"), sep="\t")
+                self.assertEqual(len(like), explore)
+                self.assertFalse(os.path.exists(os.path.join(out, "21_exploratory")))
                 table = pd.read_csv(os.path.join(out, "21_pooled_evidence.tsv"), sep="\t")
                 self.assertEqual(dict(zip(table.identifier, table.category))["1:1100..1600"], "anchor")
             self.assertFalse(os.path.exists(os.path.join(root, ".phasis_evidence_21")))
+
+    def test_phas_like_holds_individual_then_pooled_only_loci(self):
+        phase = 21
+        with tempfile.TemporaryDirectory() as root:
+            ind = os.path.join(root, "21_results_individual")
+            pool = os.path.join(root, "21_results_pooled")
+            out = os.path.join(root, "21_results")
+            _write_result_directory(ind, phase=phase, loci=[_locus("1:1000..1500", "1", 1000, 1500, ("libA", "a1"))])
+            # The individual pass's PHAS-like folder: a copy of its PHAS tables under PHAS-like names.
+            like_src = os.path.join(root, "like_src")
+            _write_result_directory(like_src, phase=phase, loci=[_locus("3:500..900", "3", 500, 900, ("libB", "b9"))])
+            os.makedirs(os.path.join(ind, "21_PHAS_like"))
+            for suffix in ("calls.tsv", "classification_evidence.tsv", "phasiRNAs.tsv"):
+                os.rename(os.path.join(like_src, f"21_{suffix}"), os.path.join(ind, "21_PHAS_like", f"21_PHAS_like_{suffix}"))
+            with open(os.path.join(like_src, "21_PHAS.gff")) as fin, \
+                    open(os.path.join(ind, "21_PHAS_like", "21_PHAS_like.gff"), "w") as fout:
+                fout.write(fin.read().replace("\t21-PHAS\t", "\t21-PHAS-like\t"))
+            individual_text = {
+                name: open(os.path.join(ind, "21_PHAS_like", name)).read()
+                for name in os.listdir(os.path.join(ind, "21_PHAS_like"))
+            }
+            _write_result_directory(pool, phase=phase, loci=[
+                _locus("1:20000..20400", "1", 20000, 20400, ("ALL_LIBS", "p2")),
+                _locus("1:30000..30400", "1", 30000, 30400, ("ALL_LIBS", "p3")),
+            ])
+            _set_strict(pool, phase, {"1:20000..20400": 18.0, "1:30000..30400": 9.0})
+
+            pe.combine_evidence(ind, pool, out, run_dir=root, cutoff=15.0, exact_cutoff="off", max_length="off")
+            like = os.path.join(out, "21_PHAS_like")
+            self.assertEqual(sorted(os.listdir(like)), sorted(individual_text))
+            for name, text in individual_text.items():
+                self.assertTrue(open(os.path.join(like, name)).read().startswith(text), name)
+            calls = pd.read_csv(os.path.join(like, "21_PHAS_like_calls.tsv"), sep="\t")
+            self.assertEqual(list(calls.identifier), ["3:500..900", "1:30000..30400"])
+            evidence = pd.read_csv(os.path.join(like, "21_PHAS_like_classification_evidence.tsv"), sep="\t",
+                                   keep_default_na=False)
+            pooled_rows = evidence[evidence.alib == "ALL_LIBS"]
+            self.assertEqual(list(pooled_rows.identifier), ["1:30000..30400"])
+            self.assertEqual(evidence.index[-1], pooled_rows.index[0])  # after the copied per-library rows
+            self.assertEqual(
+                pooled_rows[["report_label", "final_class", "evidence_reason"]].values.tolist(),
+                [["non-PHAS", "PHAS-like", "pooled_only_failed_strict"]],
+            )
+            with open(os.path.join(like, "21_PHAS_like.gff")) as fh:
+                gff = [line.split("\t") for line in fh if line.strip()]
+            self.assertEqual([(g[0], g[2], int(g[3])) for g in gff],
+                             [("3", "21-PHAS-like", 500), ("1", "21-PHAS-like", 30000)])
+            phasirnas = pd.read_csv(os.path.join(like, "21_PHAS_like_phasiRNAs.tsv"), sep="\t")
+            self.assertEqual(set(phasirnas.identifier), {"3:500..900", "1:30000..30400"})
 
     def test_auto_cutoff_uses_decoys_from_the_pooled_read_table(self):
         phase = 21
@@ -219,7 +275,7 @@ class CombineEvidenceTests(unittest.TestCase):
             table = pd.read_csv(os.path.join(out, "21_pooled_evidence.tsv"), sep="\t")
             tiers = dict(zip(table.identifier, table.tier))
             self.assertEqual(tiers["1:20000..20400"], "kept")
-            self.assertEqual(tiers["1:30000..30400"], "exploratory")
+            self.assertEqual(tiers["1:30000..30400"], "PHAS-like")
 
     def test_fallback_without_read_table(self):
         phase = 21
@@ -249,7 +305,7 @@ class CombineEvidenceTests(unittest.TestCase):
             result = pe.combine_evidence(ind, pool, os.path.join(root, "out"), run_dir=root, cutoff="decoy")
             self.assertEqual(result.cutoff, 12.5)
             self.assertIn("fewer than 20 pooled-only loci", result.cutoff_source)
-            self.assertEqual((result.summary["pooled_only_kept"], result.summary["pooled_only_exploratory"]), (1, 1))
+            self.assertEqual((result.summary["pooled_only_kept"], result.summary["pooled_only_phas_like"]), (1, 1))
 
     def test_auto_estimate_is_raised_to_the_floor(self):
         phase = 21
@@ -271,7 +327,7 @@ class CombineEvidenceTests(unittest.TestCase):
                                          min_auto_loci=1, floor=score + 1.0, fdr=0.5)
             self.assertEqual(result.cutoff, score + 1.0)
             self.assertIn("raised to the floor", result.cutoff_source)
-            self.assertEqual(result.summary["pooled_only_exploratory"], 1)
+            self.assertEqual(result.summary["pooled_only_phas_like"], 1)
 
 
 class ReferenceCutoffTests(unittest.TestCase):
@@ -345,7 +401,7 @@ class ReferenceCutoffTests(unittest.TestCase):
             self.assertEqual(rows.loc["4:1000..1400", "libraries"], 0)
             self.assertEqual(rows.loc["4:1000..1400", "tier"], "kept")
             self.assertEqual(rows.loc["4:5000..5400", "tier"], "kept")
-            self.assertEqual(rows.loc["4:9000..9400", "tier"], "exploratory")
+            self.assertEqual(rows.loc["4:9000..9400", "tier"], "PHAS-like")
 
     def test_two_library_runs_need_two_libraries(self):
         with tempfile.TemporaryDirectory() as root:
@@ -402,7 +458,7 @@ class ExactAndLengthTests(unittest.TestCase):
             lengths = [501] * 12 + [401] * 4
             self.assertEqual(s["max_length"], int(np.floor(np.percentile(lengths, 95))))
             self.assertIn("95th percentile of the lengths of 16 per-library calls", s["max_length_source"])
-            self.assertEqual((s["pooled_only_kept"], s["pooled_only_exploratory"]), (1, 3))
+            self.assertEqual((s["pooled_only_kept"], s["pooled_only_phas_like"]), (1, 3))
             self.assertEqual((s["pooled_only_failing_strict"], s["pooled_only_failing_exact"],
                               s["pooled_only_failing_length"]), (1, 1, 1))
             rows = pd.read_csv(os.path.join(out, "21_pooled_evidence.tsv"), sep="\t",
@@ -415,8 +471,14 @@ class ExactAndLengthTests(unittest.TestCase):
             self.assertEqual(rows.loc["5:1000..3000", "length"], 2001)
             self.assertEqual(rows.loc["2:1000..1900", "failed_tests"], "")
             self.assertEqual(float(rows.loc["4:5000..5400", "Howell_exact_support_score"]), 9.0)
-            explore = pd.read_csv(os.path.join(out, "21_exploratory", "21_calls.tsv"), sep="\t")
-            self.assertEqual(set(explore.identifier), {"4:5000..5400", "4:9000..9400", "5:1000..3000"})
+            like = pd.read_csv(os.path.join(out, "21_PHAS_like", "21_PHAS_like_calls.tsv"), sep="\t")
+            self.assertEqual(set(like.identifier), {"4:5000..5400", "4:9000..9400", "5:1000..3000"})
+            evidence = pd.read_csv(os.path.join(out, "21_PHAS_like", "21_PHAS_like_classification_evidence.tsv"),
+                                   sep="\t").set_index("identifier")
+            self.assertEqual(set(evidence.final_class), {"PHAS-like"})
+            self.assertEqual(set(evidence.report_label), {"non-PHAS"})
+            self.assertEqual(evidence.loc["4:5000..5400", "evidence_reason"], "pooled_only_failed_exact")
+            self.assertEqual(evidence.loc["5:1000..3000", "evidence_reason"], "pooled_only_failed_length")
             calls = pd.read_csv(os.path.join(out, "21_calls.tsv"), sep="\t")
             self.assertEqual(set(calls.loc[calls.alib == "ALL_LIBS", "identifier"]), {"4:1000..1400"})
 

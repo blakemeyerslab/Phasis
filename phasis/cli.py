@@ -139,12 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=EVIDENCE_MODES,
         default=None,
         help=(
-            "combined: per-library and pooled evidence in one run; per-library loci are "
-            "kept and pooled-only loci must pass --pooled_strict_howell_cutoff, "
-            "--pooled_exact_howell_cutoff and --pooled_max_length "
-            "(runs as individual with one library or when -steps is not both). "
-            "individual: libraries analysed separately. pooled: same as --pool_libraries "
-            "[default combined]"
+            "individual: libraries analysed separately. "
+            "combined: per-library and pooled evidence in one run (about twice the run time); "
+            "per-library loci are kept and pooled-only loci must pass --pooled_strict_howell_cutoff, "
+            "--pooled_exact_howell_cutoff and --pooled_max_length, the others are reported as "
+            "PHAS-like (runs as individual with one library or when -steps is not both). "
+            "pooled: same as --pool_libraries [default individual]"
         ),
     )
     parser.add_argument(
@@ -154,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="{auto,decoy,off,NUMBER}",
         help=(
             "Combined mode: minimum strict Howell score (Peak_Howell_score_strict) of loci "
-            "found only in the pooled evidence; lower ones go to the exploratory tier. "
+            "found only in the pooled evidence; lower ones are reported as PHAS-like. "
             "auto: the --pooled_reference_percentile of the pooled strict scores of reference "
             "loci (pooled loci also called in at least --pooled_reference_min_libraries "
             "libraries), never below -min_Howell_score, and -min_Howell_score itself with fewer "
@@ -170,8 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="{auto,off,NUMBER}",
         help=(
             "Combined mode: minimum exact Howell score (Howell_exact_support_score, no +-1 nt "
-            "wobble) of loci found only in the pooled evidence; lower ones go to the exploratory "
-            "tier. auto: the --pooled_reference_percentile of the pooled exact scores of reference "
+            "wobble) of loci found only in the pooled evidence; lower ones are reported as "
+            "PHAS-like. auto: the --pooled_reference_percentile of the pooled exact scores of reference "
             "loci; none with fewer than 20 reference loci. off: no exact cut-off [default auto]"
         ),
     )
@@ -182,7 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="{auto,off,NT}",
         help=(
             "Combined mode: maximum length in nt of loci found only in the pooled evidence; "
-            "longer ones go to the exploratory tier. auto: the (100 - "
+            "longer ones are reported as PHAS-like. auto: the (100 - "
             "--pooled_reference_percentile)th percentile (95th by default) of the lengths of the "
             "per-library calls; none with fewer than 20 per-library calls. off: no maximum "
             "[default auto]"
@@ -330,7 +330,7 @@ def _validate_args(args: argparse.Namespace) -> None:
             raise SystemExit(2)
         args.evidence_mode = "pooled"
     if args.evidence_mode is None:
-        args.evidence_mode = "combined"
+        args.evidence_mode = "individual"
     args.concat_libs = args.evidence_mode == "pooled"
     if args.evidence_mode == "combined":
         from .pooled_evidence import EvidenceError, parse_cutoff, parse_exact_cutoff, parse_max_length
@@ -628,7 +628,7 @@ def _run_combined(argv: List[str], args: argparse.Namespace) -> int:
     print(f"  - Exact Howell cut-off for pooled-only loci: {s['exact_cutoff']} ({s['exact_cutoff_source']}).")
     print(f"  - Maximum length of pooled-only loci: {s['max_length']} nt ({s['max_length_source']}).")
     print(
-        f"  - Pooled-only loci kept: {s['pooled_only_kept']}; exploratory: {s['pooled_only_exploratory']} "
+        f"  - Pooled-only loci kept: {s['pooled_only_kept']}; PHAS-like: {s['pooled_only_phas_like']} "
         f"(below the strict cut-off: {s['pooled_only_failing_strict']}; below the exact cut-off: "
         f"{s['pooled_only_failing_exact']}; longer than the maximum: {s['pooled_only_failing_length']}); "
         f"reference loci at or above the strict cut-off: {s['reference_at_or_above_cutoff']}; "

@@ -142,10 +142,8 @@ phasis -mindepth 1 -phase 24 -libformat T \
 ```
 
 Results appear in `21_results/` and `24_results/`. Start with the calls table.
-With more than one library, Phasis analyses the libraries both separately and
-pooled and combines the two (see [Choose the evidence mode](#choose-the-evidence-mode));
-the full per-library and pooled results, including the locus plots, are in
-`21_results_individual/`, `21_results_pooled/` and the same for 24.
+To add loci that only show up when the libraries are pooled, see
+[Choose the evidence mode](#choose-the-evidence-mode).
 
 ## Understand the Outputs
 
@@ -325,8 +323,8 @@ phasis -libs sample.fastq.gz other_sample.fastq.gz \
 
 | Mode | What it does |
 | --- | --- |
-| `combined` (default) | Analyses the libraries separately and pooled, then combines the two. |
-| `individual` | Analyses each library separately (the default before 2.8.9). |
+| `individual` (default) | Analyses each library separately. |
+| `combined` | Analyses the libraries separately and pooled, then combines the two. |
 | `pooled` | Pools all libraries into one virtual library; same as `--pool_libraries`. |
 
 Pooling adds reads to loci that are too weak in any one library, but it also
@@ -339,8 +337,10 @@ loci differently depending on whether a per-library analysis supports them:
 - A pooled locus that overlaps no per-library locus (pooled-only) is kept only
   if it passes three tests, described below: its strict Howell score reaches a
   cut-off, its exact Howell score reaches a cut-off, and it is not longer than
-  a maximum length. Pooled-only loci that fail any test are written to
-  `{phase}_exploratory/`, not deleted.
+  a maximum length. Pooled-only loci that fail any test are reported as
+  *PHAS*-like in `{phase}_PHAS_like/`, after the per-library *PHAS*-like loci;
+  their `evidence_reason` names the tests they fail, for example
+  `pooled_only_failed_strict_exact`.
 
 `--pooled_strict_howell_cutoff` sets the cut-off on the strict Howell score
 (`Peak_Howell_score_strict`):
@@ -399,9 +399,14 @@ pooled-only loci, the tests it fails.
 
 The combined mode runs the per-library analysis and then the pooled analysis in
 the same run directory, sharing the reference index and processed libraries, so
-it takes longer than either alone. With one library, or with `-steps cfind` or
-`-steps class`, Phasis runs the `individual` mode instead. The combined
-`{phase}_results/` holds tables and the GFF; the locus plots and heatmaps are in
+it takes about twice as long as `individual`: on the tomato set (100
+libraries, 12 cores), 24-*PHAS* detection took 9.4 h for the per-library pass
+and 20 h in all. It adds few loci
+for 21-*PHAS* (none on tomato and rice, one on the maize example), and the
+pooled-only 24-*PHAS* loci it keeps still need manual review, so it is not the
+default. With one library, or with `-steps cfind` or `-steps class`, Phasis
+runs the `individual` mode instead. The combined `{phase}_results/` holds the
+tables, the GFF and `{phase}_PHAS_like/`; the locus plots and heatmaps are in
 `{phase}_results_individual/` and `{phase}_results_pooled/`.
 
 Pooled mode produces tables, annotations, and individual locus plots, but not
@@ -417,7 +422,7 @@ mode alone is guaranteed to recover every locus found by the other.
 | `-libformat` | `F` for FASTA, `T` for tag-count, or `Q` for preprocessed FASTQ. |
 | `-phase` | Phasing length, commonly 21 or 24. |
 | `-cores` | CPU count; `0` uses all available cores within detected allocation limits. |
-| `--evidence_mode` | `combined` (default), `individual` or `pooled`; see above. |
+| `--evidence_mode` | `individual` (default), `combined` or `pooled`; see above. |
 | `--pooled_strict_howell_cutoff` | Combined mode: `auto` (default), `decoy`, `off` or a number. |
 | `--pooled_exact_howell_cutoff` | Combined mode: `auto` (default), `off` or a number. |
 | `--pooled_max_length` | Combined mode: `auto` (default), `off` or a length in nt. |

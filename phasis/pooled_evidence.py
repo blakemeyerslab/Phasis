@@ -7,8 +7,8 @@ mode therefore treats the two kinds of pooled locus differently:
 * **Anchors** are pooled loci that overlap a locus called per library.  They
   are real loci seen in the pooled data.
 * **Pooled-only** loci overlap no per-library locus.  They are kept only when
-  they pass three tests; the others go to an exploratory tier and are not
-  deleted:
+  they pass three tests; the others are reported as *PHAS*-like, with the
+  per-library *PHAS*-like loci, in ``<phase>_PHAS_like/``:
 
   1. their strict Howell score (``Peak_Howell_score_strict``) reaches a cut-off;
   2. their exact Howell score (``Howell_exact_support_score``, no +-1 nt
@@ -394,6 +394,65 @@ def _filter_bundle(src: Path, dst: Path, phase: int, identifiers: set[str]) -> N
                 fout.write(line if line.endswith("\n") else line + "\n")
 
 
+def _write_phas_like(individual_dir: Path, pooled_dir: Path, outdir: Path, phase: int,
+                     failed: Mapping[str, Sequence[str]]) -> None:
+    """Write ``<phase>_PHAS_like/`` of the combined results.
+
+    It holds the per-library *PHAS*-like loci (copied unchanged from the
+    individual pass) followed by the pooled-only loci that were not kept
+    (``failed`` maps each to the tests it fails).  Those rows come from the
+    pooled pass, where they were *PHAS*; here their ``report_label`` is
+    non-PHAS, their ``final_class`` PHAS-like, their ``evidence_reason``
+    ``pooled_only_failed_<tests>`` and their GFF feature ``<phase>-PHAS-like``.
+    Locus plots stay in the individual and pooled results.
+    """
+    dst = outdir / f"{phase}_PHAS_like"
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    src = individual_dir / f"{phase}_PHAS_like"
+    identifiers = set(failed)
+
+    for suffix in ("calls.tsv", "classification_evidence.tsv", "phasiRNAs.tsv"):
+        with (pooled_dir / f"{phase}_{suffix}").open("r", encoding="utf-8", newline="") as fin:
+            reader = csv.DictReader(fin, delimiter="\t")
+            pooled_fields = list(reader.fieldnames or [])
+            rows = [row for row in reader if str(row.get("identifier", "")) in identifiers]
+        if suffix == "classification_evidence.tsv":
+            rows = [row for row in rows if row.get("final_class") == "PHAS"]
+            for row in rows:
+                row.update(report_label="non-PHAS", final_class="PHAS-like",
+                           evidence_reason="pooled_only_failed_" + "_".join(failed[row["identifier"]]))
+        target = dst / f"{phase}_PHAS_like_{suffix}"
+        source = src / f"{phase}_PHAS_like_{suffix}"
+        with target.open("w", encoding="utf-8", newline="") as fout:
+            if source.is_file() and source.stat().st_size > 0:
+                text = source.read_text(encoding="utf-8")
+                fout.write(text if text.endswith("\n") else text + "\n")
+                fields = text.split("\n", 1)[0].rstrip("\r").split("\t")
+            else:
+                fields = pooled_fields
+                fout.write("\t".join(fields) + "\n")
+            writer = csv.DictWriter(fout, fieldnames=fields, delimiter="\t", lineterminator="\n",
+                                    restval="", extrasaction="ignore")
+            writer.writerows(rows)
+
+    gff_source = src / f"{phase}_PHAS_like.gff"
+    with (dst / f"{phase}_PHAS_like.gff").open("w", encoding="utf-8") as fout:
+        if gff_source.is_file():
+            text = gff_source.read_text(encoding="utf-8")
+            fout.write(text if not text or text.endswith("\n") else text + "\n")
+        pooled_gff = pooled_dir / f"{phase}_PHAS.gff"
+        with pooled_gff.open("r", encoding="utf-8") as fin:
+            for line_number, line in enumerate(fin, start=1):
+                if not line.strip() or line.startswith("#"):
+                    continue
+                fields = line.rstrip("\r\n").split("\t")
+                if rc._gff_identifier(fields, pooled_gff, line_number) in identifiers:
+                    fields[2] = f"{phase}-PHAS-like"
+                    fout.write("\t".join(fields) + "\n")
+
+
 def find_phas_to_detect(run_dir: str | Path, phase: int) -> Path | None:
     base = Path(run_dir) / f"concat_{phase}_PHAS_to_detect.tab"
     for candidate in (base.with_name(base.name + ".gz"), base):
@@ -456,7 +515,8 @@ def combine_evidence(
     The bundle holds every per-library locus, every pooled locus that overlaps
     one (as support in the audit tables), and the pooled-only loci that pass the
     strict cut-off, the exact cut-off and the maximum length.  The other
-    pooled-only loci are written to ``<phase>_exploratory/``.
+    pooled-only loci are *PHAS*-like: ``<phase>_PHAS_like/`` holds them after
+    the per-library *PHAS*-like loci.
     ``n_libraries`` is the number of libraries in the run; with fewer than
     ``min_libraries`` the reference needs that many instead (at least 2).
     """
@@ -620,7 +680,7 @@ def combine_evidence(
 
     failed = {i: failed_tests(i) for i in pooled_only_ids}
     kept_pooled_only = {i for i in pooled_only_ids if not failed[i]}
-    exploratory = pooled_only_ids - kept_pooled_only
+    phas_like = pooled_only_ids - kept_pooled_only
 
     # ---- combined bundle ----
     tmp = Path(run_dir).resolve() / f".phasis_evidence_{phase}"
@@ -633,10 +693,7 @@ def combine_evidence(
             individual_dir, kept_pooled, outdir,
             label_a="individual", label_b="pooled", prefer="a", overlap_buffer=0, force=True,
         )
-        explore_dir = outdir / f"{phase}_exploratory"
-        if explore_dir.exists():
-            shutil.rmtree(explore_dir)
-        _filter_bundle(pooled_dir, explore_dir, phase, exploratory)
+        _write_phas_like(individual_dir, pooled_dir, outdir, phase, {i: failed[i] for i in phas_like})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -660,7 +717,7 @@ def combine_evidence(
             "Howell_exact_support_score": _fmt(exact.get(identifier)),
             "recomputed_strict": _fmt(observed_check.get(identifier)) if not is_anchor else "",
             "q_value": _fmt(q.get(identifier)) if not is_anchor else "",
-            "tier": "supports_individual" if is_anchor else ("kept" if identifier in kept_pooled_only else "exploratory"),
+            "tier": "supports_individual" if is_anchor else ("kept" if identifier in kept_pooled_only else "PHAS-like"),
             "failed_tests": "" if is_anchor else ",".join(failed[identifier]),
             "overlapping_individual_loci": ",".join(sorted(by_pooled.get(identifier, []))),
         })
@@ -706,7 +763,7 @@ def combine_evidence(
         "max_length": length_value if length_value is not None else "none",
         "max_length_source": length_source,
         "pooled_only_kept": len(kept_pooled_only),
-        "pooled_only_exploratory": len(exploratory),
+        "pooled_only_phas_like": len(phas_like),
         "pooled_only_failing_strict": sum(1 for i in pooled_only_ids if "strict" in failed[i]),
         "pooled_only_failing_exact": sum(1 for i in pooled_only_ids if "exact" in failed[i]),
         "pooled_only_failing_length": sum(1 for i in pooled_only_ids if "length" in failed[i]),
