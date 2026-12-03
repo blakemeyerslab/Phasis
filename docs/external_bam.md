@@ -17,11 +17,10 @@ opt-in mismatch and reported-placement settings are explained below. Use Bowtie 
 
 ## 1. Prepare Tools and Inputs
 
-Install Phasis following the [installation instructions](../README.md#installation).
-Use a source checkout containing `support_scripts/bam_to_candidates.py`.
-This supporting script is kept outside the installed `phasis` package; retain
-the checkout to run it. From its root, add the optional BAM dependency and save
-the absolute script path before changing to your analysis workspace:
+Install Phasis from source following the [installation instructions](../README.md#installation):
+the importer, `support_scripts/bam_to_candidates.py`, is in the source
+directory, not in the installed package. From that directory, add the
+optional BAM dependency and note the script's path:
 
 ```bash
 python -m pip install -e '.[bam]'
@@ -35,10 +34,9 @@ although this workflow does **not** run HISAT2 mapping or require a prior
 HISAT2-based Phasis analysis.
 
 The supported interchange format is BAM. Convert SAM to BAM with
-`samtools view -b -o sample.bam sample.sam`; CRAM is not a supported input
-contract. The supporting importer accepts unsorted, unindexed BAM files and
-performs the required sorting internally. It also writes a coordinate-sorted,
-indexed BAM containing the accepted alignments.
+`samtools view -b -o sample.bam sample.sam`; CRAM is not supported. The
+importer accepts unsorted, unindexed BAM files and sorts them itself. It also
+writes a sorted, indexed BAM of the accepted alignments.
 
 Prepare a directory containing:
 
@@ -206,9 +204,8 @@ also do not guarantee equal aligner search sensitivity: the hit cutoff concerns
 
 ### Which settings can I change?
 
-You choose the aligner and its generation settings **within this supported
-contract**. Phasis still applies additional filters; it does not adopt an
-arbitrary user-defined mapping policy unchanged.
+You choose the aligner and its settings within the requirements above;
+Phasis then applies its own filters as well.
 
 - `--maxhits N` is configurable (integer N >= 2). A tag is retained only if its
   reported multiplicity is less than N. Set Bowtie `-k` or BWA `samse -n` to
@@ -307,10 +304,9 @@ must agree with `X0 + X1` when `X1` is present. Exact-only legacy input may omit
 `X1`, in which case the count must agree with `X0`; nonzero mismatch tolerance
 requires `X1` below the cutoff. Regenerate an incomplete BAM with sufficient reporting.
 
-The adapter also accepts `--aligner hisat2` when `NH` tags and all reported
-placements are retained. Normal Phasis users do not need this import route.
-Arbitrary BAM configurations remain outside the supported contract; adjustable
-substitution tolerance does not enable gapped or clipped evidence.
+The importer also accepts `--aligner hisat2` BAMs that keep their `NH` tags
+and all reported placements. Gapped and clipped alignments are not accepted,
+whatever the mismatch setting.
 
 ### Reference-name differences
 
@@ -357,11 +353,8 @@ python "$bam_importer" --help
 python -m unittest tests.test_external_bam
 ```
 
-Run tests from the source checkout. The auxiliary tool lives entirely in
-`support_scripts/bam_to_candidates.py`; it is not a main Phasis CLI option.
-
-For an optional small end-to-end validation with real installed HISAT2,
-Bowtie 1, BWA (for `bwa aln` + `bwa samse`), and SAMtools executables:
+Run the tests from the source directory. To test the whole route on small
+generated data with your installed HISAT2, Bowtie 1, BWA and SAMtools:
 
 ```bash
 python tests/run_external_bam_integration.py --output-dir /tmp/phasis-bam-check
@@ -369,8 +362,6 @@ python tests/run_external_bam_integration.py --output-dir /tmp/phasis-bam-mm1-ch
 python tests/run_external_bam_integration.py --output-dir /tmp/phasis-bam-unique-check --mismatches 1 --multimapping unique-only
 ```
 
-The directory must not already exist. This generates synthetic inputs locally,
-runs alignment/import/calling, checks native-versus-imported HISAT2 evidence,
-and writes commands, tool versions, and `INTEGRATION_SUCCESS.json`. It performs
-no downloads. The repeat control records aligner-reporting differences rather
-than assuming all valid genomic placements were enumerated.
+The output directory must not exist yet. The script aligns, imports and
+calls, compares imported and native HISAT2 evidence, and writes
+`INTEGRATION_SUCCESS.json` when everything passes. It downloads nothing.

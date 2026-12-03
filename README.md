@@ -15,6 +15,7 @@ parameters to get started.
 [Understand the outputs](#understand-the-outputs) | [Use your own data](#use-your-own-data)
 
 **Go further:** [Manage runs](#manage-runs-and-outputs) |
+[Evidence modes](docs/evidence_modes.md) |
 [Advanced workflows](docs/advanced_usage.md) |
 [Bowtie 1 / BWA tutorial](docs/external_bam.md) | [Troubleshooting](#troubleshooting)
 
@@ -29,17 +30,9 @@ The maintained implementation is
 
 ## Installation
 
-Phasis supports Python 3.10 through 3.12 on Linux and macOS.
-The recommended Conda environment includes HISAT2, the default aligner, and
-SAMtools. Use Git to clone the source, or `curl` and `unzip` for the ZIP route
-below. The example also uses `wget`.
-
-The Phasis 2.8.4 [Bioconda recipe](https://github.com/bioconda/bioconda-recipes/pull/70852)
-has been submitted and is awaiting CI and maintainer approval. Direct
-installation from the public Bioconda channel is not yet available.
-For now, Conda installs the dependencies and pip installs Phasis itself.
-On a cluster, see [HPC installation and batch jobs](docs/advanced_usage.md#hpc-installation-and-batch-jobs)
-before choosing environment and cache directories.
+Phasis runs on Linux and macOS with Python 3.10 or newer. Conda installs
+Python, HISAT2 (the aligner Phasis uses) and SAMtools; pip then installs
+Phasis from its source. The example below also uses `wget`.
 
 ### 1. Create an environment
 
@@ -52,8 +45,7 @@ conda activate phasis
 
 ### 2. Download and install Phasis
 
-Choose **one** of these download methods, using a new directory so you do not
-overwrite an existing checkout or analysis.
+Download the source with **one** of these methods:
 
 **Clone with Git:**
 
@@ -70,17 +62,15 @@ unzip Phasis-main.zip
 cd Phasis-main
 ```
 
-Both methods download the maintained `main` branch. Then, from the directory
-containing `pyproject.toml`, install Phasis into the activated environment:
+Then install Phasis into the active environment:
 
 ```bash
 python -m pip install -U pip
 python -m pip install -e .
 ```
 
-Keep this source directory in place: `-e` installs in editable mode, so the
-installed command uses these files. The optional supporting scripts also
-remain in this directory; they are not installed as Phasis commands.
+Keep the source directory: `-e` (editable mode) runs Phasis from these
+files, and the supporting scripts in `support_scripts/` stay here.
 
 ### 3. Verify the installation
 
@@ -93,10 +83,8 @@ samtools --version
 python -c "from phasis.deps_check import require_dependencies; require_dependencies()"
 ```
 
-If you already have a source checkout, run the installation commands from its
-root instead of cloning again. Keep analysis files in a separate directory.
-The commands above check installation without running an analysis. Continue
-with the [real example](#run-a-real-example) to test an analysis end to end.
+These commands check the installation. The [example](#run-a-real-example)
+below tests a complete analysis.
 
 ## Run a Real Example
 
@@ -106,8 +94,7 @@ from [MaizeGDB](https://download.maizegdb.org/B73_RefGen_v2/), then runs
 21-*PHAS* and 24-*PHAS* analyses.
 It uses real sequencing data rather than a small test dataset, so allow time
 and disk space for downloading the genome, building its index, and processing
-the libraries. Adjust `-cores 12`
-to the resources available to your job.
+the libraries. Set `-cores 12` to the number of cores you have.
 
 **Run only one Phasis analysis at a time in each working directory.** In this
 example, wait for the 21-*PHAS* analysis to finish before starting the
@@ -324,94 +311,17 @@ phasis -libs sample.fastq.gz other_sample.fastq.gz \
 | Mode | What it does |
 | --- | --- |
 | `individual` (default) | Analyses each library separately. |
-| `combined` | Analyses the libraries separately and pooled, then combines the two. |
 | `pooled` | Pools all libraries into one virtual library; same as `--pool_libraries`. |
+| `combined` | Runs both, keeps every per-library call, and adds pooled-only loci that pass tests learned from the per-library calls. |
 
-Pooling adds reads to loci that are too weak in any one library, but it also
-adds noise: in a dense pooled cluster, reads can fall into a phase-length
-register by chance and look phased. The combined mode therefore treats pooled
-loci differently depending on whether a per-library analysis supports them:
-
-- Every locus called in a single library is kept, exactly as in `individual` mode.
-- A pooled locus that overlaps a per-library locus supports it and adds nothing new.
-- A pooled locus that overlaps no per-library locus (pooled-only) is kept only
-  if it passes three tests, described below: its strict Howell score reaches a
-  cut-off, its exact Howell score reaches a cut-off, and it is not longer than
-  a maximum length. Pooled-only loci that fail any test are reported as
-  *PHAS*-like in `{phase}_PHAS_like/`, after the per-library *PHAS*-like loci;
-  their `evidence_reason` names the tests they fail, for example
-  `pooled_only_failed_strict_exact`.
-
-`--pooled_strict_howell_cutoff` sets the cut-off on the strict Howell score
-(`Peak_Howell_score_strict`):
-
-- `auto` (default) sets it from **reference loci**: pooled loci that overlap
-  per-library calls from at least 3 different libraries
-  (`--pooled_reference_min_libraries`; 2 when the run has only 2 libraries).
-  Loci called in one or two libraries are often weak or false, so they are not
-  used. Each reference locus counts once, with its strict score from the pooled
-  analysis, the same score the pooled-only loci are judged by. (Pooling raises
-  the score of a locus, so per-library scores would set the bar too low.) The
-  cut-off is the 5th percentile of these scores (`--pooled_reference_percentile`):
-  a pooled-only locus is kept when it scores at least as high as 95% of the
-  reference loci. The cut-off never goes below `-min_Howell_score` (default
-  12.5), and with fewer than 20 reference loci it is `-min_Howell_score` itself.
-- `decoy` sets it with a target-decoy estimate instead: each pooled-only locus
-  is scored again 20 times after its reads are moved by random offsets that
-  remove phasing, and the cut-off is the lowest strict score at which the
-  estimated false-discovery rate among kept pooled-only loci is at most
-  `--pooled_fdr` (default 0.05). In long, dense 24-nt clusters the decoys score
-  as high as real loci, which makes this cut-off too strict there. `decoy` is
-  deprecated and will likely be removed in a future release.
-- A number, for example `17.5`, uses that value.
-- `off` applies no strict cut-off.
-
-`--pooled_exact_howell_cutoff` sets the cut-off on the exact Howell score
-(`Howell_exact_support_score`), which counts only reads exactly in register,
-without the ±1 nt wobble of the relaxed score. In a dense pooled cluster, reads
-one nucleotide off the register make chance phasing look stronger. `auto`
-(default) uses the same percentile of the reference loci's pooled exact scores
-as the strict cut-off; with fewer than 20 reference loci there is no exact
-cut-off. A number uses that value; `off` applies none.
-
-`--pooled_max_length` sets the maximum length of a pooled-only locus. Pooled
-clusters of unrelated small RNAs grow long, and a long cluster offers many
-windows for chance phasing. `auto` (default) uses the 95th percentile of the
-lengths of the per-library calls (100 minus `--pooled_reference_percentile`):
-a locus that no single library supports should not be longer than the loci
-single libraries call. Pooled loci that a library supports are often much
-longer than that, because pooling joins neighbouring reads into one cluster;
-they are not affected. With fewer than 20 per-library calls there is no
-maximum. A number of nucleotides uses that value; `off` applies none.
-
-On the tomato and rice sets (100 libraries each), the three tests keep 67 of
-2,035 and 104 of 3,756 pooled-only 24-*PHAS* loci. In a manual review of the 210
-tomato loci kept by the strict cut-off alone, 34 were judged real; the three
-tests keep 31 of those 34 and 36 of the 176 others.
-
-`{phase}_evidence_summary.txt` records each cut-off and the maximum length and
-how they were set, the number of loci of each kind and of reference loci, how
-many pooled-only loci fail each test, and how many reference loci and anchors
-reach the strict cut-off. `{phase}_pooled_evidence.tsv` lists every pooled
-locus with its length, the number of libraries whose calls overlap it, whether
-it is a reference locus, its strict and exact scores, its tier and, for
-pooled-only loci, the tests it fails.
-
-The combined mode runs the per-library analysis and then the pooled analysis in
-the same run directory, sharing the reference index and processed libraries, so
-it takes about twice as long as `individual`: on the tomato set (100
-libraries, 12 cores), 24-*PHAS* detection took 9.4 h for the per-library pass
-and 20 h in all. It adds few loci
-for 21-*PHAS* (none on tomato and rice, one on the maize example), and the
-pooled-only 24-*PHAS* loci it keeps still need manual review, so it is not the
-default. With one library, or with `-steps cfind` or `-steps class`, Phasis
-runs the `individual` mode instead. The combined `{phase}_results/` holds the
-tables, the GFF and `{phase}_PHAS_like/`; the locus plots and heatmaps are in
-`{phase}_results_individual/` and `{phase}_results_pooled/`.
-
-Pooled mode produces tables, annotations, and individual locus plots, but not
-cross-library heatmaps because there is only one virtual library. Neither
-mode alone is guaranteed to recover every locus found by the other.
+Pooling finds loci too weak to call in any one library, but in dense clusters
+it also makes chance phasing look real. The combined mode keeps a pooled-only
+locus only when its strict and exact Howell scores reach those of the loci
+called in at least three libraries, and it is not longer than the per-library
+calls. The others are reported as *PHAS*-like. It takes about twice as long
+as `individual`, and the pooled-only loci it keeps still need review. See
+[Evidence modes](docs/evidence_modes.md) for how it decides, which files to
+read, and how to change the cut-offs.
 
 ### Common options
 
@@ -422,11 +332,7 @@ mode alone is guaranteed to recover every locus found by the other.
 | `-libformat` | `F` for FASTA, `T` for tag-count, or `Q` for preprocessed FASTQ. |
 | `-phase` | Phasing length, commonly 21 or 24. |
 | `-cores` | CPU count; `0` uses all available cores within detected allocation limits. |
-| `--evidence_mode` | `individual` (default), `combined` or `pooled`; see above. |
-| `--pooled_strict_howell_cutoff` | Combined mode: `auto` (default), `decoy`, `off` or a number. |
-| `--pooled_exact_howell_cutoff` | Combined mode: `auto` (default), `off` or a number. |
-| `--pooled_max_length` | Combined mode: `auto` (default), `off` or a length in nt. |
-| `--pool_libraries` | Same as `--evidence_mode pooled`. |
+| `--evidence_mode` | `individual` (default), `combined` or `pooled`; see [Evidence modes](docs/evidence_modes.md). |
 | `--outdir` | Final output directory; supports `{phase}` in its name. |
 
 Run `phasis -h` for all options. Start with the normal filtering settings before
@@ -454,24 +360,16 @@ cleanup preserves final results but removes files that would otherwise be reused
 
 ## Go Further
 
-These workflows are optional; they are not prerequisites for a standard analysis.
+None of these is needed for a standard analysis.
 
 | Task | Guide |
 | --- | --- |
+| Add loci found only in pooled libraries, judged against the per-library calls | [Evidence modes](docs/evidence_modes.md) |
 | Classify existing candidate clusters without repeating discovery | [Reuse candidate files](docs/advanced_usage.md#classify-existing-candidate-clusters); [18-field format and example](docs/candidate_clusters.md) |
 | Use Bowtie 1 or BWA-aln (`bwa aln` + `bwa samse`) alignments instead of native HISAT2 mapping | [Alternative-aligner tutorial](docs/external_bam.md) |
 | Combine completed runs or evaluate calls against known loci | [Compare results](docs/advanced_usage.md#combine-completed-runs) |
 | Convert library formats or manage chromosome names | [Input preparation](docs/advanced_usage.md#input-preparation) |
-| Tune memory, temporary disk use, or shared-filesystem performance | [HPC and resource tuning](docs/advanced_usage.md#hpc-and-resource-tuning) |
-
-The alternative-aligner workflow uses `support_scripts/bam_to_candidates.py` for
-individual-library, full-length ungapped alignments (exact matches by default).
-Optional mismatch tolerance and a single-reported-placement filter are described
-in the tutorial. It reuses Phasis clustering,
-scoring, and classification; it does not replace the default workflow.
-It does not require a prior HISAT2 mapping run. The
-[tutorial](docs/external_bam.md#requirements-and-why-they-matter) explains which
-settings you can change and which filters Phasis still applies.
+| Tune memory, temporary disk use, or shared-filesystem performance | [Resource tuning](docs/advanced_usage.md#resource-tuning) |
 
 ## Troubleshooting
 
@@ -486,12 +384,9 @@ settings you can change and which filters Phasis still applies.
   sRNA length range before running Phasis.
 - **No plots:** first check whether final *PHAS* or *PHAS*-like calls were
   produced, then check the [plot-staging settings](docs/advanced_usage.md#plot-staging).
-- **Plot fonts:** Phasis uses Matplotlib's bundled DejaVu Sans with normal/bold
-  weights, including math text, without requiring custom fonts or TeX. Font
-  settings are scoped to rendering and restored afterward. If a shared system
-  reports an unwritable font cache, set `MPLCONFIGDIR` (and `XDG_CACHE_HOME` for
-  fontconfig) to writable directories before launching Phasis.
-- **High RAM or temporary disk use:** see [resource tuning](docs/advanced_usage.md#hpc-and-resource-tuning).
+- **Font cache errors:** if Matplotlib reports an unwritable font cache, set
+  `MPLCONFIGDIR` (and `XDG_CACHE_HOME`) to writable directories.
+- **High RAM or temporary disk use:** see [resource tuning](docs/advanced_usage.md#resource-tuning).
   More CPU workers can increase concurrent memory and disk demand.
 
 When reporting a problem, include the command, Phasis version, relevant log

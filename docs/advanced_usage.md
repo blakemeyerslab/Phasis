@@ -79,10 +79,8 @@ conventions before interpreting matches. The second argument is a reference
 annotation, not another arbitrary calls TSV; use `phasis-compare` above for
 comparing completed result directories.
 
-PhasMatch reports both prediction-ID and reference-centric metrics. They can
-differ when one call matches multiple reference loci. Preserve the reported
-denominators and the corresponding precision/recall/F1 definitions when
-reporting results; do not mix them into a new metric silently.
+PhasMatch reports metrics both per prediction and per reference locus. They
+differ when one call matches several reference loci.
 
 ## Input Preparation
 
@@ -127,9 +125,8 @@ python support_scripts/replace_genome_headers.py genome.fa new_genome.fa equival
 
 ## Filtering Options
 
-Use the normal settings first. Changes can affect calls and should be recorded
-when comparing runs. Phasis uses its GMM classifier; no classifier-selection
-flag is needed.
+The defaults suit most analyses. Changes can alter the calls, so record them
+when you compare runs.
 
 | Option | Purpose |
 | --- | --- |
@@ -140,81 +137,21 @@ flag is needed.
 | `-max_complexity` | Complexity filter. |
 | `-phasisScoreCutoff` | Phasis-score cutoff; phase-dependent limits also apply. |
 | `-min_Howell_score` | Minimum relaxed Howell score (`Peak_Howell_score`) of every locus; default 12.5. |
-| `--pooled_strict_howell_cutoff` | Combined evidence mode: minimum strict Howell score (`Peak_Howell_score_strict`) of pooled-only loci; `auto` (default), `decoy`, `off` or a number. `auto` uses a percentile of the pooled strict scores of reference loci, never goes below `-min_Howell_score` and equals it with fewer than 20 reference loci. |
-| `--pooled_exact_howell_cutoff` | Combined evidence mode: minimum exact Howell score (`Howell_exact_support_score`, no ±1 nt wobble) of pooled-only loci; `auto` (default), `off` or a number. `auto` uses the same percentile of the pooled exact scores of reference loci; none with fewer than 20 reference loci. |
-| `--pooled_max_length` | Combined evidence mode: maximum length (nt) of pooled-only loci; `auto` (default), `off` or a number. `auto` uses the (100 minus `--pooled_reference_percentile`)th percentile, 95th by default, of the lengths of the per-library calls; none with fewer than 20 per-library calls. |
-| `--pooled_reference_percentile` | Combined evidence mode with `auto`: percentile of the reference loci's strict and exact scores used as the cut-offs, default 5; the maximum length uses 100 minus this percentile of the per-library call lengths. |
-| `--pooled_reference_min_libraries` | Combined evidence mode with `auto`: libraries whose per-library calls must overlap a pooled locus for it to be a reference locus; default 3, lowered to the number of libraries in the run when there are fewer, never below 2. |
-| `--pooled_fdr` | Combined evidence mode with `decoy`: target false-discovery rate among kept pooled-only loci; default 0.05. `decoy` and this option are deprecated and will likely be removed in a future release. |
+
+The options of the combined evidence mode are described in
+[Evidence modes](evidence_modes.md#options).
 
 Consult `phasis -h` for the available options and defaults.
 
-## HPC and Resource Tuning
-
-### HPC installation and batch jobs
-
-Install into an environment you own, using a persistent project filesystem
-accessible from compute nodes. Put Conda/Pip caches on a filesystem with
-enough quota, following your cluster's policy. On Hive, validation used
-Quobyte paths for environments and caches. Node-local temporary storage is
-appropriate for disposable scratch files, not an environment needed by later jobs.
-
-Use either the cluster's Conda module or your own Conda installation in a job,
-not both. Check `command -v conda`, `command -v python`, `command -v phasis`,
-and `python -c "import phasis; print(phasis.__file__)"` after activation.
-Avoid inherited `PYTHONPATH` or user-site packages selecting another checkout.
-
-For a module-based setup, initialize modules as instructed by your HPC site
-and load its Conda module before activating your environment. Hive validation
-used `/etc/profile.d/modules.sh` and `module load conda`. An inherited personal
-Miniconda setup conflicted with that module; starting the batch shell without
-those inherited Conda variables/functions resolved it. Do not uninstall or
-modify your personal environment to repair a job shell.
-
-For example, after selecting one Conda installation, replace this project
-path with your writable location before creating the environment:
-
-```bash
-export PHASIS_PROJECT=/path/to/writable/project
-export CONDA_PKGS_DIRS="$PHASIS_PROJECT/cache/conda"
-export PIP_CACHE_DIR="$PHASIS_PROJECT/cache/pip"
-mkdir -p "$CONDA_PKGS_DIRS" "$PIP_CACHE_DIR" "$PHASIS_PROJECT/envs"
-conda create -p "$PHASIS_PROJECT/envs/phasis" --override-channels \
-  -c conda-forge -c bioconda --strict-channel-priority \
-  python=3.12 'numpy>=1.26.4' 'scikit-learn>=1.3.2' hisat2 'samtools>=1.10' wget -y
-conda activate "$PHASIS_PROJECT/envs/phasis"
-```
-
-Then follow the README's source download and pip installation steps. Activate
-the same environment explicitly in each batch job. Run analyses inside a
-scheduler allocation, using no more CPUs than allocated, with only one Phasis
-run active per working directory. For Slurm jobs, the following settings keep
-imports and plotting caches separate from unrelated interactive sessions:
-
-```bash
-unset PYTHONPATH
-export PYTHONNOUSERSITE=1
-export MPLBACKEND=Agg
-export MPLCONFIGDIR="${TMPDIR:-/tmp}/phasis-mpl-${SLURM_JOB_ID:?}"
-mkdir -p "$MPLCONFIGDIR"
-```
-
-If Conda reports a cache verification error, preserve the error log and retry
-with a fresh, private `CONDA_PKGS_DIRS` on suitable storage. Do not delete a
-shared cache. Such installation/cache failures are distinct from Phasis
-analysis failures. Record the environment specification and command alongside
-the analysis outputs.
+## Resource Tuning
 
 ### Resource allocation
 
-Start by setting `-cores` to your job's CPU allocation. More workers can mean
-more concurrent memory and disk use. Keep sufficient temporary storage and
-monitor your scheduler's memory report before increasing parallelism.
+Set `-cores` to the number of cores you can use. More workers use more
+memory and temporary disk at the same time.
 
-The environment variables below use the supported `Phasis_` prefix. They tune
-resource use rather than biological thresholds. Change one setting at a time
-and record it with the run command. Example values below are not universal
-recommendations.
+The environment variables below tune memory and disk use; they do not
+change the results. Change one at a time and note it with the run command.
 
 ### Library preparation
 
@@ -320,9 +257,8 @@ your normal command:
 --plot_staging direct
 ```
 
-The default `auto` stages plots when an HPC-style environment or
-remote/distributed output path is detected. Confirm that staged plots reach
-`--outdir` before removing job-local scratch.
+The default `auto` stages plots when Phasis runs in a batch job or writes
+to a network filesystem.
 
 ### Skipping locus plots
 
@@ -334,11 +270,10 @@ the tables are needed; rerun without the option to get the plots.
 
 ### Logs and executable checks
 
-Progress bars go to standard output; warnings and errors go to standard error.
-Capture both in scheduler logs. At startup, Phasis validates SAMtools 1.10 or
-newer, prints its resolved path/version, and reuses that executable for mapping
-and BAM parsing. If resolution is unexpected, check the active environment with
-`which samtools` and `samtools --version`.
+Progress bars go to standard output; warnings and errors go to standard
+error, so keep both. At startup, Phasis checks for SAMtools 1.10 or newer and
+prints the path and version it will use. If it is not the one you expect,
+check `which samtools` in the active environment.
 
 ## Cleanup
 

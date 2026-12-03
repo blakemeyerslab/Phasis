@@ -9,7 +9,9 @@ identical to 2.8.8 with the dependencies of 2.8.8, and the same loci, classes
 and phasiRNAs with NumPy 2.5.5, pandas 3.1.2 and scikit-learn 1.9.1 (scores
 within a relative 1e-13). The same comparisons on macOS (Apple silicon,
 chromosomes 9 and 10 of the example) agreed in the same way, and the test suite
-passed on both systems with both sets of dependencies.
+passed on both systems with both sets of dependencies. On Linux and macOS
+with Python 3.15, which a new Bioconda environment installs, every result
+table was byte-identical to that with Python 3.12 and the same packages.
 
 ### Added
 
@@ -76,7 +78,7 @@ passed on both systems with both sets of dependencies.
   scikit-learn 1.9.1, with pandas 3.0.6 and with pandas 3.1.1, called the
   same loci, classes and phasiRNAs in every result table, in the same row
   order; some scores differed only in their last digits (relative difference
-  at most 1e-13). The test suite passes on Python 3.12, 3.13 and 3.14.
+  at most 1e-13). The test suite passes on Python 3.12, 3.13, 3.14 and 3.15.
 - pandas is limited to versions below 4 (`pandas<4`), so that new
   installations keep working when pandas 4 is released: Phasis passes two
   arguments that pandas has deprecated and pandas 4 will remove
@@ -89,6 +91,22 @@ passed on both systems with both sets of dependencies.
   order, so with pandas 3.1 its feature rows came out in a different order.
   Phasis now builds the earlier order itself (`phasis/group_order.py`), so the
   output does not depend on the pandas version.
+- The run-time dependency check still required Python 3.10 through 3.12. On
+  Python 3.13 or newer, which a new Bioconda environment installs, Phasis
+  printed "Please use Python 3.10 through 3.12" and stopped without running,
+  with exit status 0. It now accepts Python 3.10 or newer, as the package
+  metadata does, and a failed dependency check exits with status 1.
+
+### Documentation
+
+- New guide, [Evidence modes](docs/evidence_modes.md): how the combined mode
+  uses the per-library calls to judge pooled-only loci, which files to read,
+  and how to change the cut-offs. The README keeps a short summary.
+- Removed the HPC installation notes, the internal validation and handoff
+  records in `packaging/`, and the development notes
+  (`docs/future_improvements.md`, `docs/cache-invalidation-study.md`). Shortened the installation, candidate
+  cluster and alternative-aligner instructions.
+- `packaging/bioconda/meta.yaml` now matches the published Bioconda recipe.
 
 ## 2.8.8 - 2026-11-17
 
@@ -208,8 +226,7 @@ Times depend on the machine and its load; the ratios are the useful part.
 
 ## 2.8.4 - 2026-10-27
 
-This release has passed macOS and Linux/Hive validation within the scope
-described below.
+Tested on macOS and Linux.
 
 ### Added
 
@@ -259,15 +276,9 @@ described below.
 
 ### Validation
 
-- Source, wheel, and local Conda installation checks passed on Linux/Hive.
+- Source, wheel, and local Conda installation checks passed on Linux.
 - All 277 regression tests passed, along with real HISAT2/Bowtie 1/BWA-aln
   integration and native/importer parity checks on synthetic data.
-- The complete four-library 21-*PHAS* README example passed on Hive:
+- The complete four-library 21-*PHAS* README example passed on Linux:
   349 distinct locus identifiers and 1,084 library-specific call rows, with
   standard outputs and no warnings reported.
-
-These results apply to the checksummed candidate recorded in the
-[validation record](packaging/HIVE_VALIDATION_21.md). Documentation revisions
-after testing do not change the tested software, but require separately
-identified release artifacts. No Phasis source fixes were needed for the
-recovered Hive environment and validation-script issues.

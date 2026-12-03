@@ -10,8 +10,7 @@ interpretation, and output generation. It is **not** direct BED/GFF3 input.
 Use plain-text `<library>.<phase>-PHAS.candidate.clusters` files. `<phase>` is
 the discovery phase length, usually 21 or 24 nt. The filename supplies the
 library identifier; for example, `W23_2.0_1.21-PHAS.candidate.clusters` belongs
-to `W23_2.0_1`. Do not rename it to `example.clusters` or add a library column.
-Plain, uncompressed files work in both v2.8.4 and the frozen manuscript build.
+to `W23_2.0_1`, so keep that name. Files must be plain text, not compressed.
 
 Each block begins with `>cluster = <clusterID>`, followed by one **18-field,
 tab-separated record per retained sRNA alignment**. There is no column-heading
@@ -24,8 +23,7 @@ the reader extracts the non-whitespace token after `cluster =`.
 
 These names describe field order; they are not written as a table header.
 Integers must be integer strings (for example, `21`, not `21.0`). Floating-point
-values may use decimal or scientific notation. Requirements below describe
-valid native evidence, not comprehensive validation performed by the reader.
+values may use decimal or scientific notation.
 
 | # | Name | Type | Meaning and required values |
 |---|---|---|---|
@@ -59,16 +57,13 @@ reference coordinates, respectively; they do not identify the read's strand.
 Native candidate scoring uses a 15-cycle template, both strands with the
 strand offset, and +/-1-nt offsets. These are candidate-stage statistics, not
 the later Howell or final Phasis scores. See [scoring](scoring.md) for the
-distinction. Native finite P values lie in `[0, 1]`; rounded zero is valid.
-The writer can also emit `nan` for an undefined combined statistic. Preserve
-such native values rather than inventing replacements. The parser accepts
-floating `nan`, but this is not permission to substitute missing evidence.
+distinction. P values lie in `[0, 1]`, and a rounded zero is valid. The
+writer can emit `nan` for an undefined combined statistic.
 
-The reader is permissive: it skips lines before a recognized cluster header
-and records with fewer than 18 fields, ignores extra fields, and raises on
-invalid numeric conversions. These behaviors are not a format validator.
-Do not insert comments, blank numeric fields, arbitrary P values, or padding
-columns to make an interval table look like candidate evidence.
+The reader skips lines before the first cluster header and records with fewer
+than 18 fields, ignores extra fields, and stops on values that are not
+numbers. It does not check that the statistics are correct, so an interval
+table padded to 18 columns is not a candidate file.
 
 ## Real example and runnable command
 
@@ -102,18 +97,14 @@ phasis -mindepth 1 -phase 21 -libformat T \
   --outdir results
 ```
 
-Use a fresh working directory, with only one Phasis run active in it. Both
-`-class_cluster_file` and `-class_cluster_files` accept a list of file paths.
-Explicit paths avoid automatic filename inference. Retain the matching sRNA
-libraries and reference: the CLI checks that they exist, but this mode does not
-rerun library preparation/mapping or comprehensively verify their consistency
-with imported records. HISAT2 and SAMtools must still be installed for the
-startup dependency check, even though mapping is skipped.
+Use a new working directory. `-class_cluster_files` (or
+`-class_cluster_file`) takes a list of paths. The libraries and reference must
+be the ones used to make the candidates: Phasis checks that they exist but
+does not map them again. HISAT2 and SAMtools must still be installed.
 
-The example produced two rows in `results/21_all_clusters.tsv` and
-`21_classification_evidence.tsv`, one call in `21_calls.tsv`, a `21_PHAS.gff`,
-and `21_phasiRNAs.tsv` in local checks of both implementations. See the
-[validation notes](examples/candidate_clusters/README.md#validation).
+The example writes two rows to `results/21_all_clusters.tsv` and
+`21_classification_evidence.tsv`, one call (`10:24037717..24038223`) to
+`21_calls.tsv`, and the matching `21_PHAS.gff` and `21_phasiRNAs.tsv`.
 
 ## Scope and limitations
 
@@ -135,8 +126,7 @@ and `21_phasiRNAs.tsv` in local checks of both implementations. See the
 - A restricted custom reference changes the mapping search space, may make
   multimappers appear unique, introduces interval-edge effects, and requires
   mapping local coordinates back to the genome. Prefer genome-wide mapping
-  when interpreting targeted results. No direct interval-input interface is
-  introduced here.
+  when interpreting targeted results.
 
 ## Implementation references
 
@@ -148,8 +138,3 @@ sequence orientation, hit counts, and abundances originate in
 [`cluster_aggregation.py`](../phasis/stages/cluster_aggregation.py), and the
 classification-only dispatcher is in
 [`phase2_pipeline.py`](../phasis/stages/phase2_pipeline.py).
-
-This field layout and command were checked in tagged v2.8.4 and the frozen
-[`2.8+zenodo.fix1` manuscript build](https://doi.org/10.5281/zenodo.23718070).
-This confirms interface compatibility, not identical behavior for all datasets
-or availability of the newer external-BAM supporting tool in the frozen archive.
