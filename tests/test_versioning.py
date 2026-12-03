@@ -33,6 +33,7 @@ class VersioningTests(unittest.TestCase):
         self.assertEqual(pyproject["project"]["requires-python"], ">=3.10")
         self.assertIn("numpy>=1.26.4", pyproject["project"]["dependencies"])
         self.assertIn("scikit-learn>=1.3.2", pyproject["project"]["dependencies"])
+        self.assertIn("pandas<4", pyproject["project"]["dependencies"])
         readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("**Version:** v2.8.9", readme_text)
         changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

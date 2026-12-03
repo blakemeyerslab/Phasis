@@ -77,6 +77,10 @@ passed on both systems with both sets of dependencies.
   same loci, classes and phasiRNAs in every result table, in the same row
   order; some scores differed only in their last digits (relative difference
   at most 1e-13). The test suite passes on Python 3.12, 3.13 and 3.14.
+- pandas is limited to versions below 4 (`pandas<4`), so that new
+  installations keep working when pandas 4 is released: Phasis passes two
+  arguments that pandas has deprecated and pandas 4 will remove
+  (`float_precision` to `read_csv` and `copy` to `concat`).
 
 ### Fixed
 
