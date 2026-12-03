@@ -15,13 +15,25 @@ class DependencyCheckTests(unittest.TestCase):
         ):
             return dependency_check.checkDependency()
 
-    def test_accepts_supported_python_range(self):
-        self.assertIsNone(self._run_check((3, 10, 0)))
-        self.assertIsNone(self._run_check((3, 12, 0)))
+    def test_accepts_python_310_and_newer(self):
+        for version in ((3, 10, 0), (3, 12, 0), (3, 13, 0), (3, 15, 2), (4, 0, 0)):
+            with self.subTest(version=version):
+                self.assertIsNone(self._run_check(version))
 
-    def test_rejects_python_313_and_newer(self):
-        with self.assertRaises(SystemExit):
-            self._run_check((3, 13, 0))
+    def test_rejects_python_older_than_310_with_status_1(self):
+        with self.assertRaises(SystemExit) as raised:
+            self._run_check((3, 9, 18))
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_missing_hisat2_exits_with_status_1(self):
+        with (
+            mock.patch.object(dependency_check.sys, "version_info", (3, 12, 0)),
+            mock.patch.object(dependency_check, "_has_executable", return_value=False),
+            mock.patch.object(dependency_check, "validate_runtime_samtools"),
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                dependency_check.checkDependency()
+        self.assertEqual(raised.exception.code, 1)
 
 
 if __name__ == "__main__":

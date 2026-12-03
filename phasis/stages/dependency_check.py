@@ -22,11 +22,11 @@ def _print_status(label, found):
 def checkDependency():
     """
     Validate required runtime dependencies (legacy-compatible behavior).
-    Exits on failure.
+    Exits with status 1 on failure.
     """
-    # Keep the runtime guard aligned with the supported binary dependency stack.
-    py_ok = (3, 10) <= sys.version_info[:2] < (3, 13)
-    _print_status("Python v3.10 through v3.12", py_ok)
+    # Same lower bound as requires-python in pyproject.toml; no upper bound.
+    py_ok = sys.version_info[:2] >= (3, 10)
+    _print_status("Python v3.10 or newer", py_ok)
 
     # External tools used in current pipeline
     hisat_ok = _has_executable("hisat2")
@@ -46,13 +46,13 @@ def checkDependency():
     # and preserve names/prints exactly.
 
     if not py_ok:
-        print("Please use Python 3.10 through 3.12")
-        sys.exit()
+        print("Please use Python 3.10 or newer")
+        sys.exit(1)
 
     if not hisat_ok:
         print("HISAT2 not found in PATH. Please install or activate the correct environment.")
-        sys.exit()
+        sys.exit(1)
 
     if not samtools_ok:
         print(samtools_error)
-        sys.exit()
+        sys.exit(1)
