@@ -17,9 +17,9 @@ opt-in mismatch and reported-placement settings are explained below. Use Bowtie 
 
 ## 1. Prepare Tools and Inputs
 
-Install Phasis from source following the [installation instructions](../README.md#installation):
+Install Phasis from source following the [installation instructions](../README.md#install-from-source):
 the importer, `support_scripts/bam_to_candidates.py`, is in the source
-directory, not in the installed package. From that directory, add the
+directory, not in the Bioconda package. From that directory, add the
 optional BAM dependency and note the script's path:
 
 ```bash

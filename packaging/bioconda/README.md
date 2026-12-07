@@ -14,12 +14,11 @@ The package installs `phasis` and `phasis-compare`. The scripts in
    curl -fsSL https://github.com/blakemeyerslab/Phasis/archive/refs/tags/vX.Y.Z.tar.gz | sha256sum
    ```
 
-3. In `meta.yaml`, update `version`, `sha256`, the version check under
-   `test`, and any changed requirements. Make the same change in
+3. In `meta.yaml`, update `version`, `sha256` and any changed requirements
+   (the version test reads `version`). Make the same change in
    `recipes/phasis/meta.yaml` of a bioconda-recipes fork and open a pull
    request. Bioconda's bot may open a version-bump pull request on its own; it
-   changes only the version and checksum, so check the requirements and the
-   version test.
+   changes only the version and checksum, so check the requirements.
 4. Once the package is published, install it in a new environment and run the
    README example before pointing users to it.
 

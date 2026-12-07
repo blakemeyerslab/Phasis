@@ -30,11 +30,29 @@ The maintained implementation is
 
 ## Installation
 
-Phasis runs on Linux and macOS with Python 3.10 or newer. Conda installs
-Python, HISAT2 (the aligner Phasis uses) and SAMtools; pip then installs
-Phasis from its source. The example below also uses `wget`.
+Phasis runs on Linux and macOS with Python 3.10 or newer. Install it from
+Bioconda, or from its source if you need the supporting scripts or changes
+that are not yet on Bioconda.
 
-### 1. Create an environment
+### Install from Bioconda (recommended)
+
+```bash
+conda create -n phasis --override-channels -c conda-forge -c bioconda --strict-channel-priority \
+  phasis wget -y
+conda activate phasis
+```
+
+This installs Phasis with HISAT2 (the aligner Phasis uses) and SAMtools.
+`wget` is only needed for the example below.
+
+### Install from source
+
+Use this route for the scripts in `support_scripts/` (format conversion,
+result comparison, the Bowtie 1 / BWA importer), to run the test suite, or for
+changes not yet on Bioconda.
+
+**1. Create an environment.** Conda installs Python, HISAT2 and SAMtools; pip
+then installs Phasis from its source.
 
 ```bash
 conda create -n phasis --override-channels -c conda-forge -c bioconda --strict-channel-priority \
@@ -43,9 +61,7 @@ conda create -n phasis --override-channels -c conda-forge -c bioconda --strict-c
 conda activate phasis
 ```
 
-### 2. Download and install Phasis
-
-Download the source with **one** of these methods:
+**2. Download the source** with **one** of these methods:
 
 **Clone with Git:**
 
@@ -62,7 +78,7 @@ unzip Phasis-main.zip
 cd Phasis-main
 ```
 
-Then install Phasis into the active environment:
+**3. Install Phasis** into the active environment:
 
 ```bash
 python -m pip install -U pip
@@ -72,7 +88,7 @@ python -m pip install -e .
 Keep the source directory: `-e` (editable mode) runs Phasis from these
 files, and the supporting scripts in `support_scripts/` stay here.
 
-### 3. Verify the installation
+### Verify the installation
 
 ```bash
 phasis -version
@@ -375,11 +391,11 @@ None of these is needed for a standard analysis.
 
 - **Command not found:** activate your Phasis environment and check `which phasis`,
   `which hisat2`, and `which samtools`.
-- **Installation or dependency errors:** use the environment above. Phasis
-  needs Python 3.10 or newer, NumPy 1.26.4 or newer and scikit-learn 1.3.2 or
-  newer. Newer NumPy and scikit-learn versions call the same loci; only the
-  last digits of some scores can differ. SAMtools must be version 1.10 or
-  newer; check `samtools --version`.
+- **Installation or dependency errors:** use one of the environments above.
+  Phasis needs Python 3.10 or newer, NumPy 1.26.4 or newer, scikit-learn 1.3.2
+  or newer and pandas older than 4. Newer NumPy and scikit-learn versions
+  call the same loci; only the last digits of some scores can differ.
+  SAMtools must be version 1.10 or newer; check `samtools --version`.
 - **FASTQ input rejected:** confirm adapter/quality trimming and the expected
   sRNA length range before running Phasis.
 - **No plots:** first check whether final *PHAS* or *PHAS*-like calls were
